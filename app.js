@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=110".slice(2));
+const VERSION = Number("v=111".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -817,7 +817,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=110"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=111"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -1071,8 +1071,8 @@ function cartaRespuesta(m) {
   const p = prop(m);
   return el("div", {class: "carta correo-fila" + (m.id === estado.sel ? " sel" : "") + (m.isRead === false ? " noleido" : ""), onclick: alPulsarCarta(m.id)},
     remitente(m),
-    titulo(m),
     cuandoLista(m),
+    titulo(m),
     marcas(m),
     respuestaMia(m),
     filaAdjuntos(m),
@@ -1490,7 +1490,8 @@ function cuandoLista(m) {
   if (isNaN(f)) return null;
   const hoy = new Date(), dias = (new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()) - new Date(f.getFullYear(), f.getMonth(), f.getDate())) / 864e5;
   const hora = f.toLocaleTimeString("es-ES", {hour: "2-digit", minute: "2-digit"});
-  const t = dias <= 0 ? hora : dias < 7 ? f.toLocaleDateString("es-ES", {weekday: "short"}).replace(".", "") + " " + hora : f.toLocaleDateString("es-ES", {day: "numeric", month: "short", year: f.getFullYear() === hoy.getFullYear() ? undefined : "numeric"});
+  const fecha = dias <= 0 ? "hoy " + hora : dias === 1 ? "ayer " + hora : dias < 7 ? f.toLocaleDateString("es-ES", {weekday: "short"}).replace(".", "") + " " + hora : f.toLocaleDateString("es-ES", {day: "numeric", month: "short", year: f.getFullYear() === hoy.getFullYear() ? undefined : "numeric"});
+  const t = fecha + (dias >= 2 ? " · hace " + dias + " días" : "");
   return el("span", {class: "cuando", title: f.toLocaleString("es-ES")}, t);
 }
 function cartaSimple(m) {
@@ -1499,8 +1500,8 @@ function cartaSimple(m) {
   const outlook = m.webLink ? enlaceSeguro(m.webLink) : null;
   return el("div", {class: "carta correo-fila" + (m.id === estado.sel ? " sel" : "") + (m.isRead === false ? " noleido" : ""), onclick: alPulsarCarta(m.id)},
     remitente(m),
-    titulo(m),
     cuandoLista(m),
+    titulo(m),
     marcas(m),
     respuestaMia(m),
     filaAdjuntos(m),
