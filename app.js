@@ -27,7 +27,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=108".slice(2));
+const VERSION = Number("v=109".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -815,7 +815,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=108"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=109"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2895,6 +2895,8 @@ function nivelEspera(texto, asunto) {
   if (/\b(gracias|gr[aà]cies|thanks|thank you|perfecto|perfecte|de acuerdo|d'acord|lo hablamos|ho parlem|lo vemos|ho veiem|te llamo|et truco|para tu informaci[oó]n|per la teva informaci[oó]|fyi|ok\b)/i.test(t.slice(0, 200))) return 0;
   return 1;
 }
+const PREFIJO_RESP = /^\s*(re|rv|res|aw|sv)\s*:/i;
+function asuntoBase(t) { return sinTildes(String(t || "").replace(/^(\s*(re|rv|fw|fwd|tr|res|aw|sv)\s*:\s*)+/i, "")).toLowerCase().replace(/\s+/g, " ").trim(); }
 async function cargarEspera(forzar) {
   if (estado.esperaCargando) return;
   if (!forzar && estado.esperaHora && Date.now() - estado.esperaHora < 10 * 60000) return;
@@ -2921,7 +2923,7 @@ async function cargarEspera(forzar) {
       (async () => {
         // Lo recibido en ese tiempo, en cualquier carpeta: solo hace falta saber en qué conversación y cuándo.
         const lista = [];
-        let ruta = "/me/messages?" + new URLSearchParams({"$filter": `receivedDateTime ge ${desde}`, "$select": "conversationId,receivedDateTime,from,isDraft", "$orderby": "receivedDateTime desc", "$top": "500"});
+        let ruta = "/me/messages?" + new URLSearchParams({"$filter": `receivedDateTime ge ${desde}`, "$select": "conversationId,receivedDateTime,from,isDraft,subject", "$orderby": "receivedDateTime desc", "$top": "500"});
         for (let vuelta = 0; vuelta < 8 && ruta; vuelta++) {
           const j = await api("GET", ruta);
           lista.push(...(j.value || []));
@@ -2932,12 +2934,20 @@ async function cargarEspera(forzar) {
         lista.cubre = ruta && lista.length ? lista[lista.length - 1].receivedDateTime : "";
         return lista;
       })()]);
-    const ultimaAjena = {};
+    const ultimaAjena = {}, respuestasDe = {};
     for (const c of rec) {
       const de0 = String(((c.from || {}).emailAddress || {}).address || "").toLowerCase();
       if (c.isDraft || !c.conversationId || !de0 || de0 === yo) continue;
       if (!ultimaAjena[c.conversationId] || c.receivedDateTime > ultimaAjena[c.conversationId]) ultimaAjena[c.conversationId] = c.receivedDateTime;
+      // Respuestas («RE: …») por remitente: hay quien contesta cambiando el asunto y Outlook lo saca del hilo.
+      if (PREFIJO_RESP.test(c.subject || "")) (respuestasDe[de0] = respuestasDe[de0] || []).push([asuntoBase(c.subject), c.receivedDateTime]);
     }
+    const contestoFueraDeHilo = (e, dirs) => {
+      const base = asuntoBase(e.subject);
+      if (base.length < 3) return false;
+      const tope = new Date(Date.parse(e.sentDateTime) + 21 * 864e5).toISOString();
+      return dirs.some((a) => (respuestasDe[a.toLowerCase()] || []).some(([asunto, cuando]) => cuando > e.sentDateTime && cuando < tope && asunto.startsWith(base)));
+    };
     const visto = new Set(), fuera = noEspero(), ahora = Date.now(), lista = [];
     for (const e of env.value || []) {   // del más reciente al más antiguo: solo cuenta tu último envío de cada hilo
       if (!e.conversationId || visto.has(e.conversationId)) continue;
@@ -2948,6 +2958,7 @@ async function cargarEspera(forzar) {
       if ((ultimaAjena[e.conversationId] || "") > e.sentDateTime) continue;       // ya te contestaron
       const dirs = (e.toRecipients || []).map((t) => String((t.emailAddress || {}).address || "").trim()).filter((a) => CORREO.test(a));
       if (!dirs.length || dirs.every((a) => a.toLowerCase() === yo)) continue;
+      if (contestoFueraDeHilo(e, dirs)) continue;       // te contestaron cambiando el asunto
       // Solo tu texto: fuera lo que arrastra el correo reenviado o citado debajo.
       // Una reacción (un «me gusta») no es un correo.
       if (/reacted to your message|ha reaccionado a tu mensaje|reaccion[oó] a tu mensaje/i.test(e.bodyPreview || "")) continue;
