@@ -99,10 +99,29 @@ label{font-size:14px;font-weight:600;display:flex;flex-direction:column;gap:6px}
   body:not(.viendo) #detalle{display:none}
   #detalle{padding-top:calc(16px + env(safe-area-inset-top))}
 }
+.cuando{display:none}
 @media (min-width:900px){
-  #lista{flex:0 0 420px}
+  /* En el ordenador: sin correo abierto, la lista ocupa todo el ancho, una fila por correo, como en Outlook. */
+  main{max-width:1800px}
+  body:not(.viendo) #detalle{display:none}
+  body:not(.viendo) #lista{gap:0;padding:12px 24px 20px}
+  body:not(.viendo) #lista>.vacio,body:not(.viendo) #lista>p,body:not(.viendo) #lista>.carta:not(.correo-fila),body:not(.viendo) #lista>details{margin-bottom:12px}
+  body:not(.viendo) .correo-fila{display:grid;grid-template-columns:230px minmax(0,1fr) auto;column-gap:18px;row-gap:5px;align-items:start;padding:10px 14px;border-radius:0;border-width:0 0 1px;border-left:4px solid transparent}
+  body:not(.viendo) .correo-fila:first-of-type{border-top-width:1px}
+  body:not(.viendo) .correo-fila:hover{background:#F3F6FB}
+  body:not(.viendo) .correo-fila.noleido{border-left-color:var(--azul)}
+  body:not(.viendo) .correo-fila>*{grid-column:2;min-width:0}
+  body:not(.viendo) .correo-fila>.de:first-child{grid-column:1;grid-row:1 / span 3;display:flex;flex-direction:column;font-size:13px}
+  body:not(.viendo) .correo-fila>.de:first-child b{font-size:15px}
+  body:not(.viendo) .correo-fila>.asunto{grid-row:1;font-size:16px}
+  body:not(.viendo) .correo-fila>.cuando{display:block;grid-column:3;grid-row:1;font-size:13px;color:var(--gris);white-space:nowrap;text-align:right}
+  body:not(.viendo) .correo-fila.noleido>.cuando{color:var(--azul);font-weight:600}
+  body:not(.viendo) .correo-fila>.pide{font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  body:not(.viendo) .correo-fila>.fila{grid-column:2 / 4;gap:6px;flex-wrap:wrap}
+  body:not(.viendo) .correo-fila>.fila>*{flex:0 0 auto;min-height:32px;padding:0 10px;font-size:13px}
+  body:not(.viendo) .correo-fila .adjunto{min-height:30px;padding:2px 8px;font-size:13px}
+  body.viendo #lista{flex:0 0 420px}
   #detalle{border-left:1px solid var(--linea);padding:24px 32px}
-  #volver{display:none}
   nav{padding:0 max(0px,calc((100% - 1400px)/2))}
   nav button{font-size:17px}
 }
