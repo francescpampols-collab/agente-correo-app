@@ -7,6 +7,8 @@ if (window.top !== window.self) {
 
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const PROP = "String {00020329-0000-0000-C000-000000000046} Name AgenteCorreo";
+// Lo decidido sobre un correo enviado («no espero respuesta», o si la IA cree que la espera): va en el propio correo, así móvil y ordenador ven lo mismo.
+const PROP_ESPERA = "String {00020329-0000-0000-C000-000000000046} Name AgenteEspera";
 const PROP_LISTA = "String {00020329-0000-0000-C000-000000000046} Name AgenteCorreoSiempre";
 const PROP_FIRMA = "String {00020329-0000-0000-C000-000000000046} Name AgenteCorreoFirma";
 const PROP_ESTILO = "String {00020329-0000-0000-C000-000000000046} Name AgenteCorreoEstilo";
@@ -27,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=109".slice(2));
+const VERSION = Number("v=110".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -815,7 +817,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=109"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=110"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2880,6 +2882,14 @@ function pintarHoja() {
 
 // ---------- «Esperando»: lo que enviaste y nadie ha contestado ----------
 const ESPERA_DIAS = 2, ESPERA_TOPE = 30;
+// Apunta en los correos enviados lo decidido, de diez en diez.
+async function marcarEspera(pares) {
+  for (let k = 0; k < pares.length; k += 10) {
+    try {
+      await api("POST", "/$batch", {requests: pares.slice(k, k + 10).map(([idc, valor], n) => ({id: String(n), method: "PATCH", url: `/me/messages/${id(idc)}`, headers: {"Content-Type": "application/json", Prefer: 'IdType="ImmutableId"'}, body: {singleValueExtendedProperties: [{id: PROP_ESPERA, value: JSON.stringify(valor)}]}}))});
+    } catch (e) { return; }
+  }
+}
 const noEspero = () => new Set(leer("agente.noespero") || []);
 // «Pedías respuesta»: hay una pregunta, le pides que conteste o le haces una propuesta. Una instrucción («cancela esto») no cuenta.
 function pideRespuesta(texto) {
@@ -2911,7 +2921,7 @@ async function cargarEspera(forzar) {
       (async () => {
         // Todo lo enviado en ese tiempo (Francesc envía muchos correos al día: con 250 no se llega ni a una semana).
         const lista = [];
-        let ruta = "/me/mailFolders/sentitems/messages?" + new URLSearchParams({"$filter": `sentDateTime ge ${desde}`, "$select": "id,subject,toRecipients,ccRecipients,sentDateTime,conversationId,bodyPreview,webLink", "$orderby": "sentDateTime desc", "$top": "250"});
+        let ruta = "/me/mailFolders/sentitems/messages?" + new URLSearchParams({"$filter": `sentDateTime ge ${desde}`, "$select": "id,subject,toRecipients,ccRecipients,sentDateTime,conversationId,bodyPreview,webLink", "$orderby": "sentDateTime desc", "$top": "250", "$expand": `singleValueExtendedProperties($filter=id eq '${PROP_ESPERA}')`});
         for (let vuelta = 0; vuelta < 8 && ruta; vuelta++) {
           const j = await api("GET", ruta);
           lista.push(...(j.value || []));
@@ -2948,11 +2958,14 @@ async function cargarEspera(forzar) {
       const tope = new Date(Date.parse(e.sentDateTime) + 21 * 864e5).toISOString();
       return dirs.some((a) => (respuestasDe[a.toLowerCase()] || []).some(([asunto, cuando]) => cuando > e.sentDateTime && cuando < tope && asunto.startsWith(base)));
     };
-    const visto = new Set(), fuera = noEspero(), ahora = Date.now(), lista = [];
+    const visto = new Set(), fuera = noEspero(), ahora = Date.now(), lista = [], subir = [];
     for (const e of env.value || []) {   // del más reciente al más antiguo: solo cuenta tu último envío de cada hilo
       if (!e.conversationId || visto.has(e.conversationId)) continue;
       visto.add(e.conversationId);
-      if (fuera.has(e.id)) continue;
+      let marca = {};
+      try { marca = JSON.parse(((e.singleValueExtendedProperties || [])[0] || {}).value || "{}") || {}; } catch (err) {}
+      if (marca.x) continue;                                  // «No espero respuesta», dicho en cualquier dispositivo
+      if (fuera.has(e.id)) { subir.push([e.id, {x: 1}]); continue; }   // dicho aquí antes de que se guardara en el correo: se sube
       const dias = (ahora - Date.parse(e.sentDateTime)) / 864e5;
       if (dias < ESPERA_DIAS || dias > ESPERA_TOPE) continue;
       if ((ultimaAjena[e.conversationId] || "") > e.sentDateTime) continue;       // ya te contestaron
@@ -2971,7 +2984,7 @@ async function cargarEspera(forzar) {
       const cortado = (e.bodyPreview || "").length >= 240 && texto.length >= 180;
       lista.push({id: e.id, asunto: e.subject || "(sin asunto)", para: (e.toRecipients || []).map((t) => (t.emailAddress || {}).name || (t.emailAddress || {}).address || "").filter(Boolean), dirs,
         cc: (e.ccRecipients || []).map((t) => String((t.emailAddress || {}).address || "").trim()).filter((a) => CORREO.test(a) && a.toLowerCase() !== yo),
-        fecha: e.sentDateTime, conv: e.conversationId, dias: Math.floor(dias), texto, pide, cortado, enlace: e.webLink || ""});
+        fecha: e.sentDateTime, conv: e.conversationId, nivelBuzon: [0, 1, 2].includes(marca.n) ? marca.n : null, dias: Math.floor(dias), texto, pide, cortado, enlace: e.webLink || ""});
     }
     // La pregunta suele ir al final («¿cómo lo ves?»): en los largos se mira tu texto entero, de seis en seis.
     // Quién decide si un enviado espera contestación: con la IA activada, un modelo rápido lee tu texto entero
@@ -2980,7 +2993,7 @@ async function cargarEspera(forzar) {
     const sabido = leer(conIA ? "agente.pide.ia2" : "agente.pide2") || {};
     const dominio = yo.split("@")[1] || "";
     const nuevos = [];
-    for (const e of lista) { if (e.id in sabido) e.nivel = sabido[e.id]; else if (nuevos.length < 120) nuevos.push(e); }
+    for (const e of lista) { if (e.nivelBuzon != null) e.nivel = e.nivelBuzon; else if (e.id in sabido) { e.nivel = sabido[e.id]; if (conIA) subir.push([e.id, {n: e.nivel}]); } else if (nuevos.length < 120) nuevos.push(e); }
     // Tu texto entero de los que el extracto deja cortados, en lotes de 20.
     const largos = nuevos.filter((e) => e.cortado), lotes = [];
     for (let k = 0; k < largos.length; k += 20) lotes.push(largos.slice(k, k + 20));
@@ -3005,7 +3018,7 @@ async function cargarEspera(forzar) {
           const res = await ia(SISTEMA_ESPERA, fichas, 600, IA_RAPIDOS);
           const k = /\{[\s\S]*\}/.exec(res.texto);
           const j = JSON.parse(k[0]);
-          tanda.forEach((e, n) => { const r = String(j[String(n + 1)] || "").toLowerCase(); if (["si", "sí", "duda", "no"].includes(r)) { e.nivel = r === "no" ? 0 : r === "duda" ? 1 : 2; sabido[e.id] = e.nivel; } });
+          tanda.forEach((e, n) => { const r = String(j[String(n + 1)] || "").toLowerCase(); if (["si", "sí", "duda", "no"].includes(r)) { e.nivel = r === "no" ? 0 : r === "duda" ? 1 : 2; sabido[e.id] = e.nivel; subir.push([e.id, {n: e.nivel}]); } });
         }));
         juzgados = true;
       } catch (err) {}
@@ -3036,6 +3049,7 @@ async function cargarEspera(forzar) {
     guardar("agente.contestados", lista.filter((e) => e.contestado).map((e) => e.id).slice(0, 600));
     for (let k = lista.length - 1; k >= 0; k--) if (lista[k].contestado) lista.splice(k, 1);
     lista.forEach((e) => { delete e.entero; });
+    marcarEspera(subir.slice(0, 200));   // sin esperar: no retrasa la lista
     const vivos = new Set(lista.map((e) => e.id));
     guardar(conIA ? "agente.pide.ia2" : "agente.pide2", Object.fromEntries(Object.entries(sabido).filter(([k]) => vivos.has(k))));
     // En la pestaña van los que pedían respuesta; el resto (instrucciones, reenvíos) queda aparte, plegado.
@@ -3069,7 +3083,7 @@ function cartaEspera(e) {
     el("p", {class: "pide"}, e.texto.slice(0, 220)),
     el("div", {class: "fila"},
       abrir0 ? el("a", {class: "plano", href: abrir0, target: "_blank", rel: "noopener noreferrer"}, "Abrir en Outlook") : null,
-      el("button", {class: "plano", type: "button", onclick: () => { guardar("agente.noespero", Array.from(noEspero()).concat(e.id).slice(-400)); estado.espera = (estado.espera || []).filter((x) => x.id !== e.id); estado.esperaOtros = (estado.esperaOtros || []).filter((x) => x.id !== e.id); estado.esperaNo = (estado.esperaNo || []).filter((x) => x.id !== e.id); pintar(); }}, "No espero respuesta"),
+      el("button", {class: "plano", type: "button", onclick: () => { guardar("agente.noespero", Array.from(noEspero()).concat(e.id).slice(-400)); marcarEspera([[e.id, {x: 1}]]); estado.espera = (estado.espera || []).filter((x) => x.id !== e.id); estado.esperaOtros = (estado.esperaOtros || []).filter((x) => x.id !== e.id); estado.esperaNo = (estado.esperaNo || []).filter((x) => x.id !== e.id); pintar(); }}, "No espero respuesta"),
       el("button", {class: "lleno", type: "button", onclick: () => recordar(e)}, "Recordárselo")));
 }
 function panelEspera() {
