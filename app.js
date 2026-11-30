@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=112".slice(2));
+const VERSION = Number("v=113".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -817,7 +817,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=112"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=113"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3260,12 +3260,13 @@ async function sugerirCarpetas(m, adjs) {
   const poner0 = (ruta, motivo) => { if (ruta && !sug.some((s) => s.ruta.toLowerCase() === ruta.toLowerCase())) sug.push({ruta, motivo}); };
   for (const a of adjs) { const r = reglaPara(reglas, m, a.name); if (r) poner0(r.ruta, "La de siempre para este remitente"); }
   const palabras = Array.from(new Set(adjs.flatMap((a) => sinTildes(String(a.name || "").replace(/\.[^.]+$/, "")).split(/[^A-Za-z]+/).filter((w) => w.length >= 4 && !/^(img|image|scan|document|documento|adjunto|whatsapp|copia|final|firmado)$/i.test(w))))).slice(0, 2);
-  for (const w of palabras) {
+  // Si ya hay una carpeta de siempre para este remitente, no se busca: solo serviría para meter ruido.
+  for (const w of sug.length ? [] : palabras) {
     try {
       const j = await api("GET", `/me/drive/root/search(q='${encodeURIComponent(w.replace(/'/g, ""))}')?$select=name,parentReference,file&$top=40`);
       const cuenta = {};
       for (const x of j.value || []) if (x.file && x.parentReference && x.parentReference.id) cuenta[x.parentReference.id] = (cuenta[x.parentReference.id] || 0) + 1;
-      const ids = Object.entries(cuenta).sort((a, b) => b[1] - a[1]).slice(0, 4).map((e) => e[0]);
+      const ids = Object.entries(cuenta).filter((e) => e[1] >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map((e) => e[0]);
       if (!ids.length) continue;
       const res = await api("POST", "/$batch", {requests: ids.map((i, n) => ({id: String(n), method: "GET", url: `/me/drive/items/${i}?$select=name,parentReference`}))});
       for (const x of res.responses || []) {
