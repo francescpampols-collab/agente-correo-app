@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=116".slice(2));
+const VERSION = Number("v=117".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -817,7 +817,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=116"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=117"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3205,6 +3205,8 @@ const REGLAS_INICIO = [
   {de: "carodriguez@ideatsg.com", patron: "^Pampols-\\d+", ruta: "/Balcorimo/Nau València/Actas de Obra"},
   {de: "alcalans.net", patron: "certificaci", ruta: "/Balcorimo/Nau València/Certificacions ALCALANS"},
   {de: "airfeu.com", patron: "certificaci", ruta: "/Balcorimo/Nau València/Certificacions AIRFEU"},
+  {de: "vrpelectric.com", patron: "certificaci", ruta: "/Balcorimo/Nau València/Certficacions VRP"},
+  {de: "moblesbaltasar.com", ruta: "/Balcorimo/Nau València/Adjudicació/Mobles Baltasar", fecha: true},
 ];
 const PARTE_OD = 3276800;   // trozos de subida: múltiplo de 320 KB, como pide OneDrive
 async function reglasAdj() {
