@@ -1,1 +1,1 @@
-window.agenteVersion = Number("v=117".slice(2));
+window.agenteVersion = Number("v=118".slice(2));

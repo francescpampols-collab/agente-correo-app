@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=117".slice(2));
+const VERSION = Number("v=118".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -817,7 +817,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=117"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=118"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3351,19 +3351,26 @@ async function guardarOD(m) {
       const blob = await bajarFichero(m.id, a);
       const item = await subirOD(st.ruta, nombre, blob);
       hechos.push((item && item.name) || nombre);
+      if (item && item.webUrl) st.enlace = item.webUrl;
     }
     // Se aprende: este remitente (y patrón de nombre, si la regla lo tenía) va a esta carpeta.
     const reglas = (await reglasAdj()).slice(), dir = dirRemitente(m);
     const previa = reglaPara(reglas, m, adjs[0].name);
+    // Si el remitente ya tiene reglas por tipo de archivo (actas, certificaciones…), la nueva también va por tipo:
+    // así un acta guardada a mano no arrastra a la misma carpeta todo lo demás que mande esa persona.
+    const inicio = (sinTildes(String(adjs[0].name || "")).match(/^[A-Za-z]{3,}/) || [""])[0];
+    const conTipo = reglas.some((r) => casaRemitente(r, dir) && r.patron) && inicio;
+    const mismaCarpeta = reglas.find((r) => casaRemitente(r, dir) && r.patron && r.ruta === st.ruta);
     if (previa && previa.ruta === st.ruta) Object.assign(previa, {fecha: st.fecha, siempre: st.siempre, usos: (previa.usos || 0) + 1});
-    else reglas.unshift({de: dir, ruta: st.ruta, fecha: st.fecha, siempre: st.siempre, usos: 1});
+    else if (conTipo && mismaCarpeta) Object.assign(mismaCarpeta, {patron: mismaCarpeta.patron + "|^" + inicio, fecha: st.fecha, siempre: st.siempre, usos: (mismaCarpeta.usos || 0) + 1});
+    else reglas.unshift(Object.assign({de: dir, ruta: st.ruta, fecha: st.fecha, siempre: st.siempre, usos: 1}, conTipo ? {patron: "^" + inicio} : {}));
     guardarReglasAdj(reglas).catch(() => {});
     guardar("agente.odrec", [st.ruta].concat((leer("agente.odrec") || []).filter((r) => r !== st.ruta)).slice(0, 5));
     const marca = leer("agente.odhecho") || {};
-    marca[m.id] = {ruta: st.ruta, n: hechos.length};
+    marca[m.id] = {ruta: st.ruta, n: hechos.length, url: st.enlace || ""};
     guardar("agente.odhecho", Object.fromEntries(Object.entries(marca).slice(-300)));
     Object.assign(st, {abierto: false, guardando: false});
-    avisar((hechos.length === 1 ? "Guardado «" + hechos[0] + "»" : "Guardados " + hechos.length + " adjuntos") + " en " + nombreCarpeta(st.ruta));
+    avisar((hechos.length === 1 ? "Guardado «" + hechos[0] + "»" : "Guardados " + hechos.length + " adjuntos") + " en " + st.ruta.replace(/^\//, "").split("/").join(" › "));
   } catch (e) {
     st.guardando = false;
     avisar((hechos.length ? "Guardados " + hechos.length + "; el resto ha fallado: " : "No se ha podido guardar: ") + e.message);
@@ -3400,7 +3407,9 @@ function bloqueOneDrive(m) {
   if (!st.abierto) {
     return el("div", {class: "od-barra", "data-clave": clave},
       el("button", {class: "plano", type: "button", onclick: () => abrirOD(m)}, icono("clip"), "Guardar adjuntos en OneDrive"),
-      hecho ? el("span", {class: "marca hecho"}, "Ya guardado en " + nombreCarpeta(hecho.ruta)) : null);
+      hecho ? (hecho.url
+        ? el("button", {class: "marca hecho", type: "button", title: hecho.ruta, onclick: () => ofrecerEnlace(hecho.url)}, "Guardado en " + nombreCarpeta(hecho.ruta) + " ›")
+        : el("span", {class: "marca hecho", title: hecho.ruta}, "Guardado en " + nombreCarpeta(hecho.ruta))) : null);
   }
   const fila = (a) => {
     const caja = el("input", {type: "checkbox", id: "od-" + a.id.slice(-12)});
