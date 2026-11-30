@@ -24,12 +24,12 @@ const CAT = {resp: "Agente: responder", news: "Agente: boletín", arch: "Agente:
 // No hay pestaña de «recién llegados»: lo que aún no está clasificado se ve en «Tuyos» con la marca «Clasificando…»
 // y pasa solo a su sitio en cuanto se clasifica.
 const PESTANAS = [["resp", "Responder"], ["news", "Boletines"], ["arch", "Archivar"], ["pend", "Tuyos"], ["espera", "Esperando"], ["busca", "Buscar"]];
-const SCOPE = "openid profile offline_access https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read";
+const SCOPE = "openid profile offline_access https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read https://graph.microsoft.com/Files.ReadWrite";
 const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=111".slice(2));
+const VERSION = Number("v=112".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -512,7 +512,7 @@ function confirmarEspera() {
   quitarBarraDeshacer();
   colaAcciones = colaAcciones.then(async () => {
     try {
-      for (const m of e.lista) await archivar(m);
+      for (const m of e.lista) { await guardarSiempre(m).catch((err) => avisar("No se han podido guardar los adjuntos en OneDrive: " + err.message)); await archivar(m); }
       e.ids.forEach((x) => enProceso.delete(x));
       if (!estado.sel) pintar(); else if (!enProceso.size) $("resumen").textContent = "Cambios guardados en Outlook";
     } catch (err) {
@@ -817,7 +817,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=111"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=112"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2607,6 +2607,7 @@ function construirDetalle(d) {
       barraOutlook(m),
       estado.carpetaArriba ? selectorCarpeta(m) : null,
       barraReacciones(m)),
+    bloqueOneDrive(m),
     bloqueHilo(m),
     panelManual(m),
     bloquePropuesta(m, esRespuesta),
@@ -3193,6 +3194,217 @@ function resumenDelDia() {
     estado.espera ? el("button", {class: "dia-linea", type: "button", onclick: () => { estado.tab = "espera"; cerrar0(); }}, el("b", {}, "Esperando"), el("span", {}, espera ? ` ${espera} ${espera === 1 ? "correo tuyo sigue" : "correos tuyos siguen"} sin respuesta` : " nadie te debe respuesta")) : null,
     !conPlazo.length && !deTi.length && !citas.length ? el("p", {class: "pide"}, "Nada con plazo ni decisiones pendientes entre lo que el agente ha leído.") : null,
     el("div", {class: "fila"}, el("button", {class: "plano corto", type: "button", onclick: cerrar0}, "Entendido")));
+}
+// ---------- guardar adjuntos en OneDrive ----------
+// Francesc guarda los adjuntos de algunos remitentes siempre en la misma carpeta de su OneDrive. La app lo recuerda
+// por remitente (y, si hace falta, por nombre de archivo) en la Bandeja de entrada, así móvil y ordenador comparten lo aprendido.
+// Nada se guarda sin que él lo vea, salvo los remitentes que marque como «guardar siempre al archivar».
+const PROP_ADJ = "String {00020329-0000-0000-C000-000000000046} Name AgenteAdjuntos";
+const REGLAS_INICIO = [
+  {de: "plasticosycaucho.com", ruta: "/Biblioteca/Documentos/Plásticos y caucho"},
+  {de: "carodriguez@ideatsg.com", patron: "^Pampols-\\d+", ruta: "/Balcorimo/Nau València/Actas de Obra"},
+  {de: "alcalans.net", patron: "certificaci", ruta: "/Balcorimo/Nau València/Certificacions ALCALANS"},
+  {de: "airfeu.com", patron: "certificaci", ruta: "/Balcorimo/Nau València/Certificacions AIRFEU"},
+];
+const PARTE_OD = 3276800;   // trozos de subida: múltiplo de 320 KB, como pide OneDrive
+async function reglasAdj() {
+  if (estado.reglasAdj) return estado.reglasAdj;
+  let l = null;
+  try {
+    const f = await api("GET", "/me/mailFolders/inbox?" + new URLSearchParams({"$select": "id", "$expand": `singleValueExtendedProperties($filter=id eq '${PROP_ADJ}')`}));
+    const v = JSON.parse(((f.singleValueExtendedProperties || [])[0] || {}).value || "null");
+    if (Array.isArray(v)) l = v.filter((r) => r && typeof r.de === "string" && typeof r.ruta === "string");
+  } catch (e) {}
+  estado.reglasAdj = l || REGLAS_INICIO.map((r) => Object.assign({}, r));
+  return estado.reglasAdj;
+}
+async function guardarReglasAdj(l) {
+  estado.reglasAdj = l.slice(0, 120);
+  await api("PATCH", "/me/mailFolders/inbox", {singleValueExtendedProperties: [{id: PROP_ADJ, value: JSON.stringify(estado.reglasAdj)}]});
+}
+const dirRemitente = (m) => String(((m.from || {}).emailAddress || {}).address || "").toLowerCase();
+function casaRemitente(r, dir) { const d = String(r.de || "").toLowerCase(); return !!d && (dir === d || dir.endsWith("@" + d) || dir.endsWith("." + d)); }
+function reglaPara(reglas, m, nombre) {
+  const dir = dirRemitente(m);
+  const c = reglas.filter((r) => casaRemitente(r, dir) && (!r.patron || (() => { try { return new RegExp(r.patron, "i").test(nombre || ""); } catch (e) { return false; } })()));
+  return c.sort((a, b) => (b.patron ? 1 : 0) - (a.patron ? 1 : 0) || (b.usos || 0) - (a.usos || 0))[0] || null;
+}
+const rutaOD = (ruta) => String(ruta || "").split("/").filter(Boolean).map(encodeURIComponent).join("/");
+const nombreCarpeta = (ruta) => String(ruta || "").split("/").filter(Boolean).pop() || "OneDrive";
+function nombreLimpio(n) { return String(n || "adjunto").replace(/[\\/:*?"<>|#%]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 180) || "adjunto"; }
+function conFecha(m, n) {
+  if (/^\d{4}_\d{2}_\d{2}/.test(n)) return n;
+  const f = new Date(m.receivedDateTime || Date.now());
+  return `${f.getFullYear()}_${String(f.getMonth() + 1).padStart(2, "0")}_${String(f.getDate()).padStart(2, "0")}_` + n;
+}
+// Sube un fichero a una carpeta de OneDrive. Si ya hay uno con ese nombre, OneDrive le añade un número.
+async function subirOD(ruta, nombre, blob) {
+  const destino = `/me/drive/root:/${rutaOD(ruta)}/${encodeURIComponent(nombre)}`;
+  if (blob.size <= 4 * 1024 * 1024) {
+    const r = await fetch(`${GRAPH}${destino}:/content?@microsoft.graph.conflictBehavior=rename`, {method: "PUT", headers: {Authorization: "Bearer " + await token(), "Content-Type": blob.type || "application/octet-stream"}, body: blob});
+    if (!r.ok) throw new Error(r.status === 403 ? "sin permiso en OneDrive" : `OneDrive ha respondido ${r.status}`);
+    return r.json();
+  }
+  const s = await api("POST", `${destino}:/createUploadSession`, {item: {"@microsoft.graph.conflictBehavior": "rename"}});
+  let r = null;
+  for (let ini = 0; ini < blob.size; ini += PARTE_OD) {
+    const fin = Math.min(ini + PARTE_OD, blob.size);
+    r = await fetch(s.uploadUrl, {method: "PUT", headers: {"Content-Range": `bytes ${ini}-${fin - 1}/${blob.size}`}, body: blob.slice(ini, fin)});
+    if (!r.ok) throw new Error(`OneDrive ha respondido ${r.status}`);
+  }
+  return r.json();
+}
+// Carpetas propuestas: la de la regla del remitente, las de archivos parecidos que ya tiene y las últimas usadas.
+async function sugerirCarpetas(m, adjs) {
+  const reglas = await reglasAdj(), sug = [];
+  const poner0 = (ruta, motivo) => { if (ruta && !sug.some((s) => s.ruta.toLowerCase() === ruta.toLowerCase())) sug.push({ruta, motivo}); };
+  for (const a of adjs) { const r = reglaPara(reglas, m, a.name); if (r) poner0(r.ruta, "La de siempre para este remitente"); }
+  const palabras = Array.from(new Set(adjs.flatMap((a) => sinTildes(String(a.name || "").replace(/\.[^.]+$/, "")).split(/[^A-Za-z]+/).filter((w) => w.length >= 4 && !/^(img|image|scan|document|documento|adjunto|whatsapp|copia|final|firmado)$/i.test(w))))).slice(0, 2);
+  for (const w of palabras) {
+    try {
+      const j = await api("GET", `/me/drive/root/search(q='${encodeURIComponent(w.replace(/'/g, ""))}')?$select=name,parentReference,file&$top=40`);
+      const cuenta = {};
+      for (const x of j.value || []) if (x.file && x.parentReference && x.parentReference.id) cuenta[x.parentReference.id] = (cuenta[x.parentReference.id] || 0) + 1;
+      const ids = Object.entries(cuenta).sort((a, b) => b[1] - a[1]).slice(0, 4).map((e) => e[0]);
+      if (!ids.length) continue;
+      const res = await api("POST", "/$batch", {requests: ids.map((i, n) => ({id: String(n), method: "GET", url: `/me/drive/items/${i}?$select=name,parentReference`}))});
+      for (const x of res.responses || []) {
+        if (x.status !== 200) continue;
+        const padre = String(((x.body || {}).parentReference || {}).path || "").split("root:")[1] || "";
+        const ruta = padre + "/" + x.body.name;
+        if (/^\/(Biblioteca\/Libros|Biblioteca\/Audiolibros|Fotos|Archivos de chat)/i.test(ruta)) continue;
+        poner0(ruta, "Ahí tienes archivos parecidos");
+      }
+    } catch (e) {}
+  }
+  (leer("agente.odrec") || []).forEach((r) => poner0(r, "Usada hace poco"));
+  return sug.slice(0, 6);
+}
+function estadoOD(m) {
+  estado.od = estado.od || {};
+  return estado.od[m.id] = estado.od[m.id] || {ver: 0};
+}
+function adjuntosReales(m) {
+  const c = estado.cuerpos[m.id];
+  const l = estado.adjuntos[m.id] || (c && !c.error && !c.pendienteAdjuntos ? c.adjuntos : null) || [];
+  return l.filter((a) => a && a.id && !a.incrustado && !a.isInline && !/^image\d{3}\.(png|jpe?g|gif)$/i.test(a.name || ""));
+}
+async function abrirOD(m) {
+  const st = estadoOD(m), adjs = adjuntosReales(m);
+  if (!adjs.length) return;
+  const reglas = await reglasAdj();
+  const r0 = adjs.map((a) => reglaPara(reglas, m, a.name)).find(Boolean);
+  Object.assign(st, {abierto: true, cargando: true, sel: new Set(adjs.map((a) => a.id)), fecha: !!(r0 && r0.fecha), siempre: !!(r0 && r0.siempre), ruta: r0 ? r0.ruta : "", sug: r0 ? [{ruta: r0.ruta, motivo: "La de siempre para este remitente"}] : [], nombres: {}, navega: null});
+  adjs.forEach((a) => { st.nombres[a.id] = nombreLimpio(a.name); });
+  st.ver++; pintarDetalle();
+  try { st.sug = await sugerirCarpetas(m, adjs); } catch (e) {}
+  if (!st.ruta && st.sug[0]) st.ruta = st.sug[0].ruta;
+  st.cargando = false; st.ver++;
+  if (estado.sel === m.id) pintarDetalle();
+}
+async function navegarOD(m, ruta) {
+  const st = estadoOD(m);
+  st.navega = {ruta, hijos: null}; st.ver++; pintarDetalle();
+  try {
+    const j = await api("GET", (ruta ? `/me/drive/root:/${rutaOD(ruta)}:/children` : "/me/drive/root/children") + "?$select=name,folder&$top=200&$orderby=name");
+    st.navega.hijos = (j.value || []).filter((x) => x.folder).map((x) => x.name);
+  } catch (e) { st.navega.hijos = []; avisar("No se ha podido abrir la carpeta: " + e.message); }
+  st.ver++;
+  if (estado.sel === m.id) pintarDetalle();
+}
+async function guardarOD(m) {
+  const st = estadoOD(m), adjs = adjuntosReales(m).filter((a) => st.sel.has(a.id));
+  if (!adjs.length || !st.ruta) { avisar("Elige al menos un adjunto y una carpeta"); return; }
+  st.guardando = true; st.ver++; pintarDetalle();
+  const hechos = [];
+  try {
+    for (const a of adjs) {
+      const nombre = nombreLimpio(st.fecha ? conFecha(m, st.nombres[a.id] || a.name) : (st.nombres[a.id] || a.name));
+      const blob = await bajarFichero(m.id, a);
+      const item = await subirOD(st.ruta, nombre, blob);
+      hechos.push((item && item.name) || nombre);
+    }
+    // Se aprende: este remitente (y patrón de nombre, si la regla lo tenía) va a esta carpeta.
+    const reglas = (await reglasAdj()).slice(), dir = dirRemitente(m);
+    const previa = reglaPara(reglas, m, adjs[0].name);
+    if (previa && previa.ruta === st.ruta) Object.assign(previa, {fecha: st.fecha, siempre: st.siempre, usos: (previa.usos || 0) + 1});
+    else reglas.unshift({de: dir, ruta: st.ruta, fecha: st.fecha, siempre: st.siempre, usos: 1});
+    guardarReglasAdj(reglas).catch(() => {});
+    guardar("agente.odrec", [st.ruta].concat((leer("agente.odrec") || []).filter((r) => r !== st.ruta)).slice(0, 5));
+    const marca = leer("agente.odhecho") || {};
+    marca[m.id] = {ruta: st.ruta, n: hechos.length};
+    guardar("agente.odhecho", Object.fromEntries(Object.entries(marca).slice(-300)));
+    Object.assign(st, {abierto: false, guardando: false});
+    avisar((hechos.length === 1 ? "Guardado «" + hechos[0] + "»" : "Guardados " + hechos.length + " adjuntos") + " en " + nombreCarpeta(st.ruta));
+  } catch (e) {
+    st.guardando = false;
+    avisar((hechos.length ? "Guardados " + hechos.length + "; el resto ha fallado: " : "No se ha podido guardar: ") + e.message);
+  }
+  st.ver++;
+  if (estado.sel === m.id) pintarDetalle();
+}
+// Al archivar: los remitentes marcados «guardar siempre» guardan solos sus adjuntos en su carpeta.
+async function guardarSiempre(m) {
+  if (!m.hasAttachments) return;
+  const reglas = await reglasAdj();
+  if (!reglas.some((r) => r.siempre && casaRemitente(r, dirRemitente(m)))) return;
+  if ((leer("agente.odhecho") || {})[m.id]) return;
+  const j = await api("GET", `/me/messages/${id(m.id)}/attachments?$select=id,name,size,isInline,contentType`);
+  let n = 0, ruta = "";
+  for (const a of (j.value || []).filter((x) => !x.isInline && x.size > 0)) {
+    const r = reglaPara(reglas, m, a.name);
+    if (!r || !r.siempre) continue;
+    await subirOD(r.ruta, nombreLimpio(r.fecha ? conFecha(m, a.name) : a.name), await bajarFichero(m.id, a));
+    n++; ruta = r.ruta;
+  }
+  if (n) {
+    const marca = leer("agente.odhecho") || {};
+    marca[m.id] = {ruta, n};
+    guardar("agente.odhecho", marca);
+    avisar((n === 1 ? "Adjunto guardado" : n + " adjuntos guardados") + " en " + nombreCarpeta(ruta));
+  }
+}
+function bloqueOneDrive(m) {
+  const adjs = adjuntosReales(m);
+  if (!adjs.length) return null;
+  const st = estadoOD(m), hecho = (leer("agente.odhecho") || {})[m.id];
+  const clave = "od-" + m.id + "-" + st.ver;
+  if (!st.abierto) {
+    return el("div", {class: "od-barra", "data-clave": clave},
+      el("button", {class: "plano", type: "button", onclick: () => abrirOD(m)}, icono("clip"), "Guardar adjuntos en OneDrive"),
+      hecho ? el("span", {class: "marca hecho"}, "Ya guardado en " + nombreCarpeta(hecho.ruta)) : null);
+  }
+  const fila = (a) => {
+    const caja = el("input", {type: "checkbox", id: "od-" + a.id.slice(-12)});
+    caja.checked = st.sel.has(a.id);
+    caja.addEventListener("change", () => { if (caja.checked) st.sel.add(a.id); else st.sel.delete(a.id); });
+    const nom = el("input", {type: "text", class: "od-nombre", "aria-label": "Nombre del archivo"});
+    nom.value = st.nombres[a.id] || a.name;
+    nom.addEventListener("input", () => { st.nombres[a.id] = nom.value; });
+    return el("div", {class: "od-adj"}, caja, nom, el("span", {class: "peso"}, tamano(a.size)));
+  };
+  const opcion = (s) => el("button", {class: "od-sitio" + (s.ruta === st.ruta ? " sel" : ""), type: "button", onclick: () => { st.ruta = s.ruta; st.navega = null; st.ver++; pintarDetalle(); }},
+    el("b", {}, nombreCarpeta(s.ruta)), el("span", {class: "de"}, s.ruta), el("span", {class: "de"}, s.motivo));
+  const nav = st.navega;
+  const marcaCaja = (txt, campo) => { const c = el("input", {type: "checkbox"}); c.checked = !!st[campo]; c.addEventListener("change", () => { st[campo] = c.checked; }); return el("label", {class: "od-check"}, c, txt); };
+  return el("div", {class: "carta od-panel", "data-clave": clave},
+    el("span", {class: "eti"}, "Guardar en OneDrive"),
+    ...adjs.map(fila),
+    el("p", {class: "pide"}, st.cargando ? "Buscando dónde sueles guardar esto…" : "¿En qué carpeta?"),
+    ...(st.sug || []).map(opcion),
+    st.ruta && !(st.sug || []).some((s) => s.ruta === st.ruta) ? opcion({ruta: st.ruta, motivo: "Elegida a mano"}) : null,
+    nav ? el("div", {class: "od-nav"},
+      el("div", {class: "de"}, "OneDrive" + (nav.ruta || "")),
+      nav.ruta ? el("button", {class: "enlace izquierda", type: "button", onclick: () => navegarOD(m, nav.ruta.split("/").slice(0, -1).join("/"))}, "‹ Subir un nivel") : null,
+      nav.hijos === null ? el("p", {class: "pide"}, "Abriendo…") : null,
+      ...(nav.hijos || []).map((h) => el("button", {class: "od-carpeta", type: "button", onclick: () => navegarOD(m, (nav.ruta || "") + "/" + h)}, h)),
+      nav.ruta ? el("button", {class: "lleno izquierda", type: "button", onclick: () => { st.ruta = nav.ruta; st.navega = null; st.ver++; pintarDetalle(); }}, "Usar «" + nombreCarpeta(nav.ruta) + "»") : null)
+      : el("button", {class: "enlace izquierda", type: "button", onclick: () => navegarOD(m, st.ruta ? st.ruta.split("/").slice(0, -1).join("/") : "")}, "Elegir otra carpeta"),
+    marcaCaja("Poner la fecha del correo delante del nombre (" + conFecha(m, "…") + ")", "fecha"),
+    marcaCaja("A partir de ahora, guardar solos los adjuntos de este remitente aquí al archivar", "siempre"),
+    el("div", {class: "fila"},
+      el("button", {class: "plano", type: "button", onclick: () => { st.abierto = false; st.ver++; pintarDetalle(); }}, "Cancelar"),
+      el("button", {class: "lleno", type: "button", disabled: st.guardando || !st.ruta ? "" : null, onclick: () => guardarOD(m)}, st.guardando ? "Guardando…" : "Guardar en " + (st.ruta ? nombreCarpeta(st.ruta) : "…"))));
 }
 async function arrancar() {
   prepararCopia();
