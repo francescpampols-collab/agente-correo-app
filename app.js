@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=113".slice(2));
+const VERSION = Number("v=114".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -817,7 +817,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=113"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=114"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3260,6 +3260,23 @@ async function sugerirCarpetas(m, adjs) {
   const poner0 = (ruta, motivo) => { if (ruta && !sug.some((s) => s.ruta.toLowerCase() === ruta.toLowerCase())) sug.push({ruta, motivo}); };
   for (const a of adjs) { const r = reglaPara(reglas, m, a.name); if (r) poner0(r.ruta, "La de siempre para este remitente"); }
   const palabras = Array.from(new Set(adjs.flatMap((a) => sinTildes(String(a.name || "").replace(/\.[^.]+$/, "")).split(/[^A-Za-z]+/).filter((w) => w.length >= 4 && !/^(img|image|scan|document|documento|adjunto|whatsapp|copia|final|firmado)$/i.test(w))))).slice(0, 2);
+  // Carpetas que se llaman como el remitente o su empresa (p. ej. «Mobles Baltasar»).
+  if (!sug.length) {
+    const e = (m.from || {}).emailAddress || {};
+    const dom = String(e.address || "").split("@")[1] || "";
+    const genericos = /^(gmail|hotmail|outlook|yahoo|pampols|optimalpkg|info|admin|ventas|sales|comercial|pampols|packaging|group|grupo)$/i;
+    const nombres = Array.from(new Set(sinTildes(String(e.name || "") + " " + dom.split(".")[0]).split(/[^A-Za-z]+/).filter((w) => w.length >= 5 && !genericos.test(w)))).slice(0, 3);
+    for (const w of nombres) {
+      try {
+        const j = await api("GET", `/me/drive/root/search(q='${encodeURIComponent(w)}')?$select=name,parentReference,folder&$top=25`);
+        for (const x of j.value || []) {
+          if (!x.folder || !sinTildes(x.name).toLowerCase().includes(w.toLowerCase())) continue;
+          const ruta = (String((x.parentReference || {}).path || "").split("root:")[1] || "") + "/" + x.name;
+          if (!/^\/(Biblioteca\/Libros|Fotos)/i.test(ruta)) poner0(ruta, "Carpeta con el nombre del remitente");
+        }
+      } catch (err) {}
+    }
+  }
   // Si ya hay una carpeta de siempre para este remitente, no se busca: solo serviría para meter ruido.
   for (const w of sug.length ? [] : palabras) {
     try {
@@ -3279,6 +3296,8 @@ async function sugerirCarpetas(m, adjs) {
     } catch (e) {}
   }
   (leer("agente.odrec") || []).forEach((r) => poner0(r, "Usada hace poco"));
+  // «Datos adjuntos» es donde Outlook deja lo que se guarda sin elegir carpeta: siempre al final.
+  sug.sort((a, b) => (a.ruta === "/Datos adjuntos") - (b.ruta === "/Datos adjuntos"));
   return sug.slice(0, 6);
 }
 function estadoOD(m) {
