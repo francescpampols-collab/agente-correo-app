@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=118".slice(2));
+const VERSION = Number("v=119".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -256,7 +256,8 @@ async function listarTodo() {
     nuevo.forEach((m) => { apartarVerbo(m); m.sinClasificar = true; });
   } catch (e) {}
   const de = (e) => lista.filter((m) => (m.categories || []).includes(e));
-  return {nuevo, resp: de(CAT.resp), news: de(CAT.news).concat(de(CAT.baja)), arch: de(CAT.arch), pend: de(CAT.pend).concat(de(CAT.manual))};
+  return {nuevo, resp: de(CAT.resp), news: de(CAT.news),   // las bajas pedidas ya no se enseñan: el motor las tramita y archiva en su siguiente pasada
+ arch: de(CAT.arch), pend: de(CAT.pend).concat(de(CAT.manual))};
 }
 // En los listados Outlook corta la propiedad a 255 caracteres. Las que llegan
 // cortadas se vuelven a pedir enteras, de cuatro en cuatro (el tope de Outlook).
@@ -817,7 +818,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=118"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=119"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -1113,7 +1114,7 @@ function cartaGrupo(g) {
     el("div", {class: "fila"},
       el("button", {class: "plano archivo", type: "button", onclick: () => archivarDeshacible(g.items, "Archivado en " + carpetaDe(g.items[0]).nombre)}, "Archivar en " + carpetaDe(g.items[0]).nombre),
       g.dir ? el("button", {class: "plano", type: "button", onclick: () => hacer(() => archivarSiempre(g), ids, "Archivado. Lo nuevo de este remitente se archivará solo en cada pasada")}, "Archivar siempre") : null,
-      el("button", {class: "plano peligro", type: "button", onclick: () => hacer(() => pedirBaja(g), ids, posible ? "La baja se tramita en la próxima pasada" : "Este boletín no admite baja automática: te aparecerá en Tuyos")}, "Dar de baja")));
+      el("button", {class: "plano peligro", type: "button", onclick: () => hacer(() => pedirBaja(g), ids, posible ? "Baja pedida: el agente la hace en los próximos 10 minutos y archiva sus correos" : "Este boletín no admite baja automática: en unos minutos te saldrá en Tuyos con el enlace para hacerla tú")}, "Dar de baja")));
 }
 // ---------- buscar correos ya archivados y devolverlos a la bandeja ----------
 // Carpetas que no interesan al buscar: enviados, borradores, eliminados y no deseado.
