@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=125".slice(2));
+const VERSION = Number("v=126".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -818,7 +818,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=125"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=126"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3476,11 +3476,30 @@ function paraVoz(t, tope) {
 function decirVoz(texto, idioma) {
   texto = paraVoz(texto, 3500);
   const gen = voz.gen;
-  if (!texto || !voz.activo) return Promise.resolve();
+  // Si Francesc ha cortado la lectura («parar»), lo que quedaba por decir de ese correo ya no se dice.
+  if (!texto || !voz.activo || voz.cortado) return Promise.resolve();
   voz.fase = "Hablando"; voz.linea = texto; pintarVoz();
   return new Promise((ok) => {
     let hecho = false;
-    const fin = () => { if (hecho) return; hecho = true; clearTimeout(reloj); voz.salto = null; ok(); };
+    // Mientras lee algo largo sigue escuchando: «parar» corta la lectura y «siguiente» pasa de correo.
+    let atento = texto.length > 60;
+    const fin = () => {
+      if (hecho) return;
+      hecho = true; clearTimeout(reloj); voz.salto = null;
+      if (!atento) return ok();
+      atento = false; esperaOido = null;
+      if (vozNativa()) alMovil({accion: "callar"}); else { try { if (reconociendo) reconociendo.abort(); } catch (e) {} }
+      setTimeout(ok, 300);   // que el micrófono se cierre antes de lo siguiente
+    };
+    if (atento) (async () => {
+      await new Promise((r) => setTimeout(r, 700));
+      for (let n = 0; atento && !hecho && n < 60; n++) {
+        const r = await oirVoz(true);
+        if (!atento || hecho || r.evento === "sinpermiso" || r.evento === "error") return;
+        const corte = r.evento === "oido" ? corteVoz(r.texto, texto) : "";
+        if (corte) { voz.oido = r.texto; voz.cortado = true; if (corte === "siguiente") voz.pendiente = "siguiente"; callarVoz(); fin(); return; }
+      }
+    })();
     const reloj = setTimeout(fin, 8000 + texto.length * 110);
     voz.salto = () => { callarVoz(); fin(); };
     if (gen !== voz.gen) return fin();
@@ -3500,15 +3519,16 @@ function callarVoz() {
   else { try { speechSynthesis.cancel(); } catch (e) {} try { if (reconociendo) reconociendo.abort(); } catch (e) {} }
 }
 // Escucha una frase. Devuelve {evento: "oido" | "nada" | "sinpermiso" | "error", texto}.
-function oirVoz() {
+// Con «fondo» escucha mientras la app lee: no cambia la pantalla ni corta la voz.
+function oirVoz(fondo) {
   const gen = voz.gen, idioma = leer("agente.vozidioma") || "es-ES";
   if (!voz.activo) return Promise.resolve({evento: "nada", texto: ""});
-  voz.fase = "Te escucho"; pintarVoz();
+  if (!fondo) { voz.fase = "Te escucho"; pintarVoz(); }
   return new Promise((ok) => {
     let hecho = false;
-    const fin = (r) => { if (hecho) return; hecho = true; clearTimeout(reloj); esperaOido = null; voz.salto = null; ok(gen === voz.gen ? r : {evento: "nada", texto: ""}); };
-    const reloj = setTimeout(() => { callarVoz(); fin({evento: "nada", texto: ""}); }, 25000);
-    voz.salto = () => { callarVoz(); fin({evento: "nada", texto: ""}); };
+    const fin = (r) => { if (hecho) return; hecho = true; clearTimeout(reloj); if (esperaOido === fin) esperaOido = null; if (!fondo) voz.salto = null; ok(gen === voz.gen ? r : {evento: "nada", texto: ""}); };
+    const reloj = setTimeout(() => { if (!fondo) callarVoz(); fin({evento: "nada", texto: ""}); }, fondo ? 12000 : 25000);
+    if (!fondo) voz.salto = () => { callarVoz(); fin({evento: "nada", texto: ""}); };
     if (vozNativa()) { esperaOido = fin; alMovil({accion: "escuchar", idioma}); return; }
     try {
       const r = reconociendo = new Reconocedor();
@@ -3521,7 +3541,23 @@ function oirVoz() {
   });
 }
 // Espera una orden; si no oye nada, vuelve a escuchar un par de veces y, si sigue el silencio, se queda en pausa.
+// ¿Lo oído mientras la app leía es una orden de cortar? El micrófono también oye la propia lectura, así que solo
+// cuenta una frase muy corta o una que acabe en una orden que el texto leído no contiene.
+function corteVoz(oido, leyendo) {
+  const p = sinTildes(String(oido || "")).toLowerCase().replace(/[^a-z0-9ñç ]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (!p.length) return "";
+  const ult = p[p.length - 1], base = " " + sinTildes(String(leyendo || "")).toLowerCase().replace(/[^a-z0-9ñç ]+/g, " ") + " ";
+  const parar = (w) => /^(parar|para|stop|calla|callate|silencio|basta|prou|vale)$/.test(w), pasar = (w) => /^(siguiente|seguent|salta|pasa)$/.test(w);
+  if (p.length <= 3 && p.some(pasar)) return "siguiente";
+  // «para» suelto es la orden; dentro de un trozo de frase suele ser la preposición que el micrófono oye de la lectura.
+  if (p.length === 1 ? parar(ult) : p.length <= 3 && p.some((w) => w !== "para" && w !== "vale" && parar(w))) return "parar";
+  if (/^(parar|stop|callate|silencio|basta)$/.test(ult) && !base.includes(" " + ult + " ")) return "parar";
+  if (ult === "siguiente" && !base.includes(" siguiente ")) return "siguiente";
+  return "";
+}
 async function ordenVoz(pregunta) {
+  voz.cortado = false;
+  if (voz.pendiente) { const p = voz.pendiente; voz.pendiente = ""; return p; }
   for (let intento = 0; voz.activo; intento++) {
     if (pregunta && intento === 0) await decirVoz(pregunta);
     const r = await oirVoz();
@@ -3644,7 +3680,7 @@ async function conducir() {
     document.head.append(g);
   });
   if (hayNueva) { avisar("Actualizando la app a la última versión…"); guardarYa(); location.replace(location.pathname + "?v=" + Number(window.agenteVersion)); return; }
-  Object.assign(voz, {activo: true, gen: voz.gen + 1, pos: 0, oido: "", linea: "", pausa: false});
+  Object.assign(voz, {activo: true, gen: voz.gen + 1, pos: 0, oido: "", linea: "", pausa: false, cortado: false, pendiente: ""});
   voz.cola = (estado.datos.resp || []).concat((estado.datos.pend || []).slice().sort((a, b) => (b.receivedDateTime || "").localeCompare(a.receivedDateTime || "")));
   if (vozNativa()) alMovil({accion: "pantalla", encendida: true});
   else if (navigator.wakeLock) navigator.wakeLock.request("screen").then((w) => { voz.bloqueo = w; }).catch(() => {});
@@ -3675,6 +3711,7 @@ async function conducir() {
     else if (que === "enviar" || que === "cambiar" || que === "cancelar") { await decirVoz("Primero di responder."); presentar = false; }
     else { fallos++; await decirVoz(fallos >= 2 ? "No te he entendido. " + AYUDA_VOZ : "No te he entendido."); presentar = false; }
   }
+  voz.cortado = false;
   if (voz.activo) { await decirVoz(voz.pos >= voz.cola.length ? "No hay más correos. Buen viaje." : "De acuerdo, paro."); }
   pararVoz();
 }
@@ -3704,6 +3741,7 @@ function pintarVoz() {
       el("span", {class: "voz-cuenta"}, `${Math.min(voz.pos + 1, voz.cola.length)} de ${voz.cola.length}`),
       el("b", {}, String(de(m) || "").replace(/\s+-\s+.*$/, "")),
       el("span", {}, m.subject || "(sin asunto)")) : null,
+    voz.fase === "Hablando" && (voz.linea || "").length > 60 ? el("span", {class: "voz-cuenta"}, "Di «parar» para que calle, o «siguiente»") : null,
     el("p", {class: "voz-linea"}, voz.linea || ""),
     voz.oido ? el("p", {class: "voz-oido"}, "Has dicho: «" + voz.oido + "»") : null,
     el("div", {class: "voz-botones"},
