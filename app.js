@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=121".slice(2));
+const VERSION = Number("v=122".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -773,7 +773,7 @@ function ofrecerEnlace(direccion) {
   const actualizar = el("button", {class: "lleno corto", type: "button", onclick: () => {
     cerrar();
     // Desde otro dominio, para que el APK lo entregue al navegador y este lo descargue (dentro de la app no se puede).
-    location.href = "https://raw.githubusercontent.com/francescpampols-collab/agente-correo-app/main/apk/agente-correo-4.apk";
+    location.href = "https://raw.githubusercontent.com/francescpampols-collab/agente-correo-app/main/apk/agente-correo-5.apk";
   }}, "Actualizar la app");
   const barra = el("div", {id: "enlace", class: "enlace-barra", role: "dialog", "aria-label": "Abrir enlace"},
     el("div", {class: "enlace-texto"},
@@ -818,7 +818,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=121"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=122"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3578,7 +3578,10 @@ async function leerEnteroVoz(m) {
   await cargarCorreo(m.id).catch(() => {});
   const c = estado.cuerpos[m.id] || {};
   // Solo lo que escribe quien manda: el hilo citado de debajo no se lee.
-  const propio = String(c.texto || extracto(m)).split(/\n?_{6,}|\n\s*(?:From|De|Enviado el|Sent)\s*:|-----\s*(?:Original|Mensaje)/i)[0];
+  const entero = String(c.texto || extracto(m));
+  let propio = entero.split(/\n?_{6,}|\n\s*(?:From|De|Enviado el|Enviat el|Sent)\s*:|-----\s*(?:Original|Mensaje)/i)[0];
+  // Un reenvío sin texto propio: se lee lo reenviado, sin sus líneas de cabecera.
+  if (propio.trim().length < 40) propio = entero.replace(/^\s*(De|From|Enviat el|Enviado el|Enviado|Sent|Per a|Para|To|A|CC|Cc|Assumpte|Asunto|Subject|Data|Fecha|Date)\s*:.*$/gm, " ").replace(/_{6,}/g, " ");
   const texto = paraVoz(propio, 2200);
   await decirVoz(texto || "No he podido leer el correo.", idiomaVoz(texto));
 }
