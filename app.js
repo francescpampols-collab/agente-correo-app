@@ -29,14 +29,14 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=124".slice(2));
+const VERSION = Number("v=125".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
   g.onload = () => {
     g.remove();
     if (Number(window.agenteVersion) > VERSION && !document.getElementById("nueva-version")) {
-      const b = el("button", {id: "nueva-version", class: "nueva-version", type: "button", onclick: () => { guardarYa(); location.reload(); }}, "Hay una versión nueva de la app. Toca aquí para actualizar.");
+      const b = el("button", {id: "nueva-version", class: "nueva-version", type: "button", onclick: () => { guardarYa(); location.replace(location.pathname + "?v=" + Number(window.agenteVersion)); }}, "Hay una versión nueva de la app. Toca aquí para actualizar.");
       document.body.prepend(b);
     }
   };
@@ -818,7 +818,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=124"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=125"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3634,6 +3634,16 @@ async function conducir() {
     avisar(window.agenteApk ? "El modo de voz necesita la versión 1.4 de la app: actualízala desde el aviso de actualización" : "Este navegador no permite hablar y escuchar; usa Chrome o la app del móvil");
     return;
   }
+  // Antes de empezar se comprueba que la app está al día: conduciendo no se va a tocar el aviso de versión nueva.
+  const hayNueva = await new Promise((ok) => {
+    const g = document.createElement("script");
+    g.src = "version.js?t=" + Date.now();
+    g.onload = () => { g.remove(); ok(Number(window.agenteVersion) > VERSION); };
+    g.onerror = () => { g.remove(); ok(false); };
+    setTimeout(() => ok(false), 4000);
+    document.head.append(g);
+  });
+  if (hayNueva) { avisar("Actualizando la app a la última versión…"); guardarYa(); location.replace(location.pathname + "?v=" + Number(window.agenteVersion)); return; }
   Object.assign(voz, {activo: true, gen: voz.gen + 1, pos: 0, oido: "", linea: "", pausa: false});
   voz.cola = (estado.datos.resp || []).concat((estado.datos.pend || []).slice().sort((a, b) => (b.receivedDateTime || "").localeCompare(a.receivedDateTime || "")));
   if (vozNativa()) alMovil({accion: "pantalla", encendida: true});
@@ -3701,7 +3711,8 @@ function pintarVoz() {
         ? el("button", {class: "voz-grande", type: "button", onclick: () => { const g = voz.seguir; voz.seguir = null; if (g) g(); }}, "Continuar")
         : el("button", {class: "voz-grande", type: "button", onclick: () => { const s = voz.salto; if (s) s(); }}, voz.fase === "Te escucho" ? "Dejar de escuchar" : "Saltar lo que lee"),
       el("button", {class: "voz-grande parar", type: "button", onclick: pararVoz}, "Parar")),
-    el("button", {class: "voz-idioma", type: "button", onclick: () => { guardar("agente.vozidioma", idioma === "es-ES" ? "ca-ES" : "es-ES"); pintarVoz(); }}, "Te escucho en " + (idioma === "ca-ES" ? "catalán" : "castellano") + " · cambiar"));
+    el("button", {class: "voz-idioma", type: "button", onclick: () => { guardar("agente.vozidioma", idioma === "es-ES" ? "ca-ES" : "es-ES"); pintarVoz(); }}, "Te escucho en " + (idioma === "ca-ES" ? "catalán" : "castellano") + " · cambiar"),
+    el("span", {class: "voz-cuenta"}, "Versión " + VERSION));
 }
 async function arrancar() {
   prepararCopia();
