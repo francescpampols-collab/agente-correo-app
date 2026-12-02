@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=123".slice(2));
+const VERSION = Number("v=124".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -818,7 +818,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=123"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=124"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3577,7 +3577,7 @@ async function presentarVoz(m) {
 // Lo que se lee en alto de un correo: lo que escribe quien lo manda, sin el hilo citado de debajo.
 // Si es un reenvío sin texto propio, se lee lo reenviado. Las líneas de cabecera (De:, Enviado:, Para:…) nunca se leen.
 function textoParaLeer(entero) {
-  const CAB = /^[ \t>]*(De|From|Enviat el|Enviat|Enviado el|Enviado|Sent|Per a|Para|To|A|CC|Cc|Assumpte|Asunto|Subject|Data|Fecha|Date)\s*:.*$/gim;
+  const CAB = /^[ \t>]*(De|From|Enviat el|Enviat|Enviado el|Enviado|Sent|Per a|Para|To|A|CC|Cc|Assumpte|Asunto|Tema|Subject|Data|Fecha|Date)\s*:.*$/gim;
   const corte = entero.search(/_{6,}|^[ \t>]*(?:From|De)\s*:.*\n[ \t>]*(?:Sent|Enviado|Enviat)|-----\s*(?:Original|Mensaje|Missatge)/im);
   const propio = (corte >= 0 ? entero.slice(0, corte) : entero).replace(CAB, " ").trim();
   if (propio.replace(/\s+/g, " ").length >= 40) return propio;
