@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=128".slice(2));
+const VERSION = Number("v=129".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -818,7 +818,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=128"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=129"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2080,6 +2080,19 @@ async function pedirPropuesta(m, guia) {
   } catch (e) { x.fase = "error"; x.error = e.message; }
   repintarSi(m.id);
 }
+// Tono de la contestación: se elige en el test. Cambia la forma, nunca los hechos ni lo que Francesc decide.
+const TONOS = [
+  ["", "El mío de siempre", ""],
+  ["cordial", "Cordial y cercano", "cordial y cercano, de confianza, con alguna frase amable"],
+  ["formal", "Formal y distante", "formal y correcto, de usted si en castellano se le trata así, sin familiaridades"],
+  ["conciliador", "Conciliador, para rebajar tensión", "conciliador: reconoce lo que el otro tenga de razón, busca el acuerdo y no reprocha"],
+  ["agradecido", "Agradecido", "agradecido: da las gracias de forma concreta por lo que ha hecho, sin exagerar"],
+  ["firme", "Firme, sin ceder", "firme: mantiene su posición con educación, sin disculparse ni dejar puertas abiertas que no quiere abrir"],
+  ["exigente", "Exigente, pidiendo plazo", "exigente: reclama lo pendiente, pide fecha concreta de respuesta y deja claro que hará seguimiento"],
+  ["molesto", "Molesto, que se note", "molesto: deja claro su malestar y el motivo, seco y directo, pero sin insultos, sin amenazas y sin nada que luego no pueda sostener"],
+  ["autoritario", "De jefe, dando instrucciones", "de quien manda: instrucciones claras y cortas, quién hace qué y para cuándo, sin justificarse"],
+  ["seco", "Breve y seco", "muy breve: dos o tres líneas, lo imprescindible, sin fórmulas de cortesía más allá del saludo"]];
+const guiaTono = (clave) => { const t = TONOS.find((x) => x[0] === clave); return t && t[2] ? `- Tono de la respuesta: ${t[2]}. El tono cambia la forma de decirlo, no los hechos ni lo decidido; sigue siendo su manera de escribir.` : ""; };
 async function pedirTest(m, anterior, destino) {
   const x = estado.propuestas[m.id] = Object.assign(estado.propuestas[m.id] || {}, {fase: "cargando", error: null});
   if (anterior) x.texto = anterior;
@@ -2239,7 +2252,10 @@ function bloquePropuesta(m, esRespuesta) {
       return t;
     };
     const dicho = (k) => x.elegidas[k] === OTRA ? (x.libres[k] || "").trim() : x.elegidas[k];
-    const guia = () => x.preguntas.map((q, k) => dicho(k) ? `- ${q.pregunta} → ${dicho(k)}` : null).filter(Boolean).concat(x.extra && x.extra.trim() ? ["- Además: " + x.extra.trim()] : []).join("\n");
+    const guia = () => x.preguntas.map((q, k) => dicho(k) ? `- ${q.pregunta} → ${dicho(k)}` : null).filter(Boolean).concat(x.extra && x.extra.trim() ? ["- Además: " + x.extra.trim()] : [], guiaTono(x.tono) ? [guiaTono(x.tono)] : []).join("\n");
+    const tono = el("select", {id: "tono"}, ...TONOS.map((t) => el("option", {value: t[0]}, t[1])));
+    tono.value = x.tono || "";
+    tono.addEventListener("change", () => { x.tono = tono.value; guardarTrabajo(); });
     return el("div", {class: "carta propuesta test"},
       el("span", {class: "eti"}, "Define la respuesta"),
       ...x.preguntas.map((q, k) => el("div", {class: "pregunta"},
@@ -2248,10 +2264,11 @@ function bloquePropuesta(m, esRespuesta) {
           ...q.opciones.map((o) => el("button", {class: "opcion" + (x.elegidas[k] === o ? " activa" : ""), type: "button", "aria-pressed": x.elegidas[k] === o ? "true" : "false", onclick: () => elegir(k, o)}, o)),
           el("button", {class: "opcion otra" + (x.elegidas[k] === OTRA ? " activa" : ""), type: "button", "aria-pressed": x.elegidas[k] === OTRA ? "true" : "false", onclick: () => elegir(k, OTRA)}, "Otra…")),
         x.elegidas[k] === OTRA ? libre(k) : null)),
+      el("label", {}, "Tono de la respuesta", tono),
       el("label", {}, "Algo más que deba decir", extra),
       el("div", {class: "fila"},
         el("button", {class: "plano", type: "button", onclick: () => { x.fase = x.texto ? "lista" : "error"; pintarDetalle(); }}, "Volver"),
-        el("button", {class: "lleno", type: "button", onclick: () => { const g = guia(); if (!g) { avisar("Contesta al menos una pregunta"); return; } pedirPropuesta(m, g); }}, "Redactar con mis respuestas")));
+        el("button", {class: "lleno", type: "button", onclick: () => { const g = guia(); if (!g) { avisar("Contesta al menos una pregunta o elige un tono"); return; } pedirPropuesta(m, g); }}, "Redactar con mis respuestas")));
   }
   // Destinatarios a la vista y editables: se parte de lo que haría Outlook y se quita o añade a quien haga falta.
   if (!x.destino || !MODOS[x.destino.modo] || !Array.isArray(x.destino.para) || !Array.isArray(x.destino.cc)) {
