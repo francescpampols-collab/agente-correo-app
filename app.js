@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=129".slice(2));
+const VERSION = Number("v=130".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -420,6 +420,15 @@ async function enviar(m, texto) {
   if (p.draftId) await api("DELETE", `/me/messages/${id(p.draftId)}`).catch(() => {});
   if (!(m.categories || []).includes("Respondido")) m.categories = (m.categories || []).concat("Respondido");
   await archivar(m);
+}
+// El motor solo pasa en horario laboral (L-V, de 8 a 19 h de Madrid): fuera de ahí, lo pedido espera al siguiente día laborable.
+function cuandoMotor() {
+  const p = new Intl.DateTimeFormat("en-GB", {timeZone: "Europe/Madrid", weekday: "short", hour: "numeric", hour12: false}).formatToParts(new Date());
+  const dia = p.find((x) => x.type === "weekday").value, hora = Number(p.find((x) => x.type === "hour").value);
+  const laborable = !/Sat|Sun/.test(dia);
+  if (laborable && hora >= 8 && hora < 19) return "en los próximos 10 minutos";
+  if (laborable && hora < 8) return "hoy a partir de las 8";
+  return (dia === "Fri" || dia === "Sat" || dia === "Sun" ? "el lunes" : "mañana") + " a partir de las 8";
 }
 async function descartar(m) {
   const p = prop(m);
@@ -818,7 +827,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=129"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=130"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -1108,13 +1117,13 @@ function cartaGrupo(g) {
   return el("div", {class: "carta" + (g.items.some((m) => m.id === estado.sel) ? " sel" : ""), onclick: alPulsarCarta(g.items[0].id)},
     el("span", {class: "asunto"}, g.nombre),
     g.dir && g.dir !== g.nombre ? el("span", {class: "de"}, g.dir) : null,
-    g.items.some((m) => (m.categories || []).includes(CAT.baja)) ? el("div", {class: "marcas"}, el("span", {class: "marca cola"}, "Baja en trámite: se archiva sola cuando el agente la gestione")) : null,
+    g.items.some((m) => (m.categories || []).includes(CAT.baja)) ? el("div", {class: "marcas"}, el("span", {class: "marca cola"}, "Baja en trámite: el agente la gestiona " + cuandoMotor() + " y la archiva")) : null,
     ...g.items.slice(0, 5).map((m) => el("button", {class: "pide enlace", type: "button", onclick: () => abrir(m.id)}, m.subject || "(sin asunto)")),
     g.items.length > 5 ? el("span", {class: "pide"}, "y " + (g.items.length - 5) + " más") : null,
     el("div", {class: "fila"},
       el("button", {class: "plano archivo", type: "button", onclick: () => archivarDeshacible(g.items, "Archivado en " + carpetaDe(g.items[0]).nombre)}, "Archivar en " + carpetaDe(g.items[0]).nombre),
       g.dir ? el("button", {class: "plano", type: "button", onclick: () => hacer(() => archivarSiempre(g), ids, "Archivado. Lo nuevo de este remitente se archivará solo en cada pasada")}, "Archivar siempre") : null,
-      el("button", {class: "plano peligro", type: "button", onclick: () => hacer(() => pedirBaja(g), ids, posible ? "Baja pedida: el agente la hace en los próximos 10 minutos y archiva sus correos" : "Este boletín no admite baja automática: en unos minutos te saldrá en Tuyos con el enlace para hacerla tú")}, "Dar de baja")));
+      el("button", {class: "plano peligro", type: "button", onclick: () => hacer(() => pedirBaja(g), ids, posible ? "Baja pedida: el agente la hace " + cuandoMotor() + " y archiva sus correos" : "Este boletín no admite baja automática: en unos minutos te saldrá en Tuyos con el enlace para hacerla tú")}, "Dar de baja")));
 }
 // ---------- buscar correos ya archivados y devolverlos a la bandeja ----------
 // Carpetas que no interesan al buscar: enviados, borradores, eliminados y no deseado.
