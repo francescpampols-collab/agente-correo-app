@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=127".slice(2));
+const VERSION = Number("v=128".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -818,7 +818,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=127"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=128"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2520,7 +2520,10 @@ function barraOutlook(m) {
   const r = estado.redacta && estado.redacta.mid === m.id ? estado.redacta : null;
   return el("div", {class: "barra"}, ...Object.keys(MODOS).map((modo) =>
     el("button", {class: "accion" + (r && r.modo === modo ? " activa" : ""), type: "button", "aria-pressed": r && r.modo === modo ? "true" : "false", onclick: () => {
-      estado.redacta = r && r.modo === modo ? null : Object.assign({mid: m.id, modo, texto: r ? r.texto : "", idea: r ? r.idea : ""}, destinatariosIniciales(m, modo));
+      // Lo descartado sin enviar se recupera si vuelves a abrir la respuesta en este mismo correo.
+      const tirado = !r && estado.tirada && estado.tirada.mid === m.id ? estado.tirada : null;
+      estado.redacta = r && r.modo === modo ? null : Object.assign({mid: m.id, modo, texto: r ? r.texto : tirado ? tirado.texto : "", idea: r ? r.idea : tirado ? tirado.idea : ""}, destinatariosIniciales(m, modo));
+      if (tirado) estado.tirada = null;
       pintarDetalle();
       const campo = $(estado.redacta ? (modo === "reenviar" ? "para" : leer("agente.ia") ? "idea" : "manual") : "volver");
       if (campo && estado.redacta) campo.focus();
@@ -2556,6 +2559,13 @@ function panelManual(m) {
     el("div", {class: "fila"},
       el("button", {class: "plano", type: "button", onclick: () => hacer(() => enviarManual(m, r, false), [], "Enviado")}, "Enviar"),
       derivadosPendientes(estado.propuestas[m.id]).length && r.modo !== "reenviar" ? null : el("button", {class: "lleno", type: "button", onclick: () => hacer(() => enviarManual(m, r, true), [m.id], "Enviado y archivado en " + carpetaDe(m).nombre)}, "Enviar y archivar en " + carpetaDe(m).nombre)),
+    el("button", {class: "enlace descartar", type: "button", onclick: () => {
+      const habia = r.texto.trim() || r.idea.trim();
+      estado.tirada = habia ? {mid: m.id, texto: r.texto, idea: r.idea} : null;
+      estado.redacta = null;
+      pintarDetalle();
+      avisar(habia ? "Descartado, no se ha enviado nada. Si vuelves a pulsar «" + MODOS[r.modo][1] + "» recuperas el texto." : "Descartado, no se ha enviado nada.");
+    }}, "Descartar, no enviar"),
     derivadosPendientes(estado.propuestas[m.id]).length && r.modo !== "reenviar" ? el("span", {class: "pide"}, "Al enviar verás los correos derivados que preparó la IA; archiva cuando los hayas enviado o descartado.") : null,
     vistaFirma());
 }

@@ -394,3 +394,5 @@ nav button{flex:1 0 auto;padding-left:12px;padding-right:12px}
 .voz-grande{flex:1 1 220px;min-height:96px;border-radius:14px;border:2px solid rgba(255,255,255,.5);background:transparent;color:#fff;font:600 24px Barlow,sans-serif;cursor:pointer}
 .voz-grande.parar{background:#fff;color:var(--marino);border-color:#fff}
 .voz-idioma{background:none;border:0;color:#C9D6E4;font:inherit;text-decoration:underline;padding:8px 0;cursor:pointer;align-self:flex-start}
+
+.redaccion .descartar{align-self:flex-start;color:var(--tinta);min-height:40px}
