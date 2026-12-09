@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=130".slice(2));
+const VERSION = Number("v=131".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -827,7 +827,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=130"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=131"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3079,6 +3079,42 @@ async function cargarEspera(forzar) {
               const e = grupo[Number(r.id)];
               if (!e || r.status !== 200) continue;
               if (((r.body || {}).value || []).some((c) => !c.isDraft && (c.receivedDateTime || "") > e.fecha && String(((c.from || {}).emailAddress || {}).address || "").toLowerCase() !== yo)) e.contestado = true;
+            }
+          } catch (err) {}
+        }
+      };
+      await Promise.all([cadena(), cadena()]);
+    }
+    // Hay quien contesta abriendo otro hilo, con otro asunto, pero con tu correo citado debajo. Entre lo que
+    // te ha mandado después se busca un mensaje que cite tu asunto o el arranque de tu texto: eso es una respuesta.
+    {
+      const junto = (t) => sinTildes(t).replace(/\s+/g, " ").trim();
+      const citables = lista.filter((e) => e.nivel > 0 && !e.contestado).slice(0, 48).map((e) => {
+        const asunto = String(e.asunto || "").replace(/^(\s*(re|rv|fw|fwd|tr|res|aw|sv)\s*:\s*)+/i, "").replace(/["\\]/g, " ").replace(/\s+/g, " ").trim();
+        return {e, asunto, frase: asunto.split(" ").slice(0, 8).join(" ")};
+      }).filter((c) => c.asunto.length >= 12 && c.asunto.split(" ").length >= 2);
+      const grupos = [];
+      for (let k = 0; k < citables.length; k += 4) grupos.push(citables.slice(k, k + 4));
+      const cadena = async () => {
+        for (let grupo = grupos.shift(); grupo; grupo = grupos.shift()) {
+          try {
+            const res = await api("POST", "/$batch", {requests: grupo.map((c, n) => ({id: String(n), method: "GET",
+              url: "/me/messages?" + new URLSearchParams({"$search": `"(${c.e.dirs.slice(0, 4).map((a) => "from:" + a).join(" OR ")}) AND \\"${c.frase}\\""`, "$select": "receivedDateTime,from,isDraft,conversationId,body", "$top": "10"}),
+              headers: {Prefer: 'IdType="ImmutableId", outlook.body-content-type="text"'}}))});
+            for (const r of res.responses || []) {
+              const c = grupo[Number(r.id)];
+              if (!c || r.status !== 200) continue;
+              const asunto = junto(c.asunto), mio = junto(c.e.texto).slice(0, 60);
+              const cita = ((r.body || {}).value || []).some((x) => {
+                const de = String(((x.from || {}).emailAddress || {}).address || "").toLowerCase();
+                if (x.isDraft || de === yo || !c.e.dirs.some((a) => a.toLowerCase() === de) || (x.receivedDateTime || "") <= c.e.fecha) return false;
+                const cuerpo = junto(((x.body || {}).content || "").slice(0, 60000));
+                // Tu asunto tras una cabecera de cita («Asunto: RE: …») o el arranque de tu propio texto.
+                const k = cuerpo.indexOf(asunto);
+                const trasCabecera = k > 0 && /(asunto|subject|assumpte|objet|betreff)\s*:\s*((re|rv|fw|fwd|tr|res|aw|sv)\s*:\s*)*$/.test(cuerpo.slice(Math.max(0, k - 40), k));
+                return trasCabecera || (mio.length >= 30 && cuerpo.includes(mio));
+              });
+              if (cita) c.e.contestado = true;
             }
           } catch (err) {}
         }
