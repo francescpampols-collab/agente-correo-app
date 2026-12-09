@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=131".slice(2));
+const VERSION = Number("v=132".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -827,7 +827,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=131"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=132"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3094,7 +3094,9 @@ async function cargarEspera(forzar) {
         return {e, asunto, frase: asunto.split(" ").slice(0, 8).join(" ")};
       }).filter((c) => c.asunto.length >= 12 && c.asunto.split(" ").length >= 2);
       const grupos = [];
-      for (let k = 0; k < citables.length; k += 4) grupos.push(citables.slice(k, k + 4));
+      // De dos en dos y en fila: el buzón rechaza (429) varias búsquedas a la vez. Lo rechazado se reintenta una vez.
+      citables.sort((x, y) => y.e.nivel - x.e.nivel);
+      for (let k = 0; k < Math.min(citables.length, 30); k += 2) grupos.push(citables.slice(k, k + 2));
       const cadena = async () => {
         for (let grupo = grupos.shift(); grupo; grupo = grupos.shift()) {
           try {
@@ -3103,6 +3105,7 @@ async function cargarEspera(forzar) {
               headers: {Prefer: 'IdType="ImmutableId", outlook.body-content-type="text"'}}))});
             for (const r of res.responses || []) {
               const c = grupo[Number(r.id)];
+              if (c && r.status === 429 && !c.otraVez) { c.otraVez = true; grupos.push([c]); await new Promise((ok) => setTimeout(ok, 1200)); continue; }
               if (!c || r.status !== 200) continue;
               const asunto = junto(c.asunto), mio = junto(c.e.texto).slice(0, 60);
               const cita = ((r.body || {}).value || []).some((x) => {
@@ -3119,7 +3122,7 @@ async function cargarEspera(forzar) {
           } catch (err) {}
         }
       };
-      await Promise.all([cadena(), cadena()]);
+      await cadena();
     }
     guardar("agente.contestados", lista.filter((e) => e.contestado).map((e) => e.id).slice(0, 600));
     for (let k = lista.length - 1; k >= 0; k--) if (lista[k].contestado) lista.splice(k, 1);
