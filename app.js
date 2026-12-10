@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=137".slice(2));
+const VERSION = Number("v=138".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -827,7 +827,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=137"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=138"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2132,13 +2132,13 @@ function destinoInicial(m, x) {
   const modo = x.todos || (otros > 0 && otros <= 8) ? "todos" : "responder";
   return Object.assign({modo}, modo === "todos" ? todos0 : solo0);
 }
-async function pedirSobreCorreo(m) {
+async function pedirSobreCorreo(m, guia) {
   const x = estado.propuestas[m.id] = Object.assign(estado.propuestas[m.id] || {}, {fase: "cargando", error: null});
   repintarSi(m.id);
   try {
     if (!estado.cuerpos[m.id]) await cargarCorreo(m.id).catch(() => {});
     const sistema = `Preparas, para que Francesc Pampols, administrador de Grup PAMPOLS, la revise y la envíe, una respuesta INTERCALADA: él contesta punto por punto dentro del propio correo recibido, debajo de cada párrafo, en verde y negrita. Escribe exactamente como él:\n${await leerEstilo()}\n\n${AVISO_IA}\n${AVISO_FIRMA}\n${AVISO_DESTINO}\nDevuelve SOLO un JSON con esta forma: {"intro": "…", "respuestas": [{"ancla": "…", "texto": "…"}]}\n- "intro": lo que va arriba del todo, y nada más: el saludo, una frase corta que diga que le contesta sobre su correo, en verde, y la despedida.\n- "respuestas": una por cada punto, pregunta o petición del ÚLTIMO mensaje (no de los mensajes anteriores del hilo) que merezca contestación, en el orden del correo; los que no la necesitan, sáltalos. "ancla": de 5 a 12 palabras copiadas LITERALMENTE del correo, seguidas, sin cambiar ni una letra, del párrafo al que contestas (sirve para colocar la contestación justo debajo). "texto": la contestación, breve y directa, como la escribiría Francesc debajo de ese párrafo, en el idioma del correo, sin saludo ni despedida.\nNo inventes datos, importes, fechas ni compromisos: si para un punto falta una decisión de Francesc o un dato que no encuentres, escribe [FALTA: qué] dentro de ese "texto". Sin markdown y sin nada fuera del JSON.`;
-    const res = await ia(sistema, correoParaIA(m), 5000, null, true);
+    const res = await ia(sistema, (guia ? `Francesc ya ha decidido qué contestar con este test; respétalo punto por punto y pon cada decisión debajo del párrafo del correo al que corresponde:\n${guia}\n\n` : "") + correoParaIA(m), 5000, null, true);
     const k = /\{[\s\S]*\}/.exec(res.texto);
     const j = k ? JSON.parse(k[0]) : null;
     const lista = ((j && j.respuestas) || []).map((r) => ({ancla: String((r && r.ancla) || "").replace(/\s+/g, " ").trim().slice(0, 200), texto: String((r && r.texto) || "").trim().slice(0, 2500)})).filter((r) => r.ancla && r.texto).slice(0, 25);
@@ -2277,7 +2277,9 @@ function bloquePropuesta(m, esRespuesta) {
       el("label", {}, "Algo más que deba decir", extra),
       el("div", {class: "fila"},
         el("button", {class: "plano", type: "button", onclick: () => { x.fase = x.texto ? "lista" : "error"; pintarDetalle(); }}, "Volver"),
-        el("button", {class: "lleno", type: "button", onclick: () => { const g = guia(); if (!g) { avisar("Contesta al menos una pregunta o elige un tono"); return; } pedirPropuesta(m, g); }}, "Redactar con mis respuestas")));
+        el("button", {class: "lleno", type: "button", onclick: () => { const g = guia(); if (!g) { avisar("Contesta al menos una pregunta o elige un tono"); return; } pedirPropuesta(m, g); }}, "Redactar con mis respuestas")),
+      el("div", {class: "fila"},
+        el("button", {class: "plano", type: "button", title: "Con lo que has contestado, punto por punto dentro de su correo, en verde y negrita", onclick: () => { const g = guia(); if (!g) { avisar("Contesta al menos una pregunta o elige un tono"); return; } pedirSobreCorreo(m, g); }}, "Con mis respuestas, sobre su correo en verde")));
   }
   // Destinatarios a la vista y editables: se parte de lo que haría Outlook y se quita o añade a quien haga falta.
   if (!x.destino || !MODOS[x.destino.modo] || !Array.isArray(x.destino.para) || !Array.isArray(x.destino.cc)) {
