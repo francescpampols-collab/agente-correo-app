@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=135".slice(2));
+const VERSION = Number("v=136".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -827,7 +827,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=135"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=136"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2946,6 +2946,23 @@ function nivelEspera(texto, asunto) {
 }
 const PREFIJO_RESP = /^\s*(re|rv|res|aw|sv)\s*:/i;
 function asuntoBase(t) { return sinTildes(String(t || "").replace(/^(\s*(re|rv|fw|fwd|tr|res|aw|sv)\s*:\s*)+/i, "")).toLowerCase().replace(/\s+/g, " ").trim(); }
+// Un lote de consultas al buzón que no pierde ninguna: lo que el buzón rechaza por ir cargado (429) se repite, con pausa.
+async function loteSeguro(requests) {
+  let pendientes = requests;
+  const hechas = [];
+  for (let vuelta = 0; vuelta < 4 && pendientes.length; vuelta++) {
+    if (vuelta) await new Promise((ok) => setTimeout(ok, 1500 * vuelta));
+    let res;
+    try { res = await api("POST", "/$batch", {requests: pendientes}); } catch (e) { continue; }
+    const otraVez = [];
+    for (const r of res.responses || []) {
+      const q = pendientes.find((x) => x.id === r.id);
+      if ([429, 503, 504].includes(r.status) && q) otraVez.push(q); else hechas.push(r);
+    }
+    pendientes = otraVez;
+  }
+  return {responses: hechas};
+}
 async function cargarEspera(forzar) {
   if (estado.esperaCargando) return;
   if (!forzar && estado.esperaHora && Date.now() - estado.esperaHora < 10 * 60000) return;
@@ -3074,7 +3091,7 @@ async function cargarEspera(forzar) {
       const cadena = async () => {
         for (let grupo = grupos.shift(); grupo; grupo = grupos.shift()) {
           try {
-            const res = await api("POST", "/$batch", {requests: grupo.map((e, n) => ({id: String(n), method: "GET", url: "/me/messages?$filter=" + encodeURIComponent(`conversationId eq '${String(e.conv).replace(/'/g, "''")}'`) + "&$select=receivedDateTime,from,isDraft&$top=50", headers: {Prefer: 'IdType="ImmutableId"'}}))});
+            const res = await loteSeguro(grupo.map((e, n) => ({id: String(n), method: "GET", url: "/me/messages?$filter=" + encodeURIComponent(`conversationId eq '${String(e.conv).replace(/'/g, "''")}'`) + "&$select=receivedDateTime,from,isDraft&$top=50", headers: {Prefer: 'IdType="ImmutableId"'}})));
             for (const r of res.responses || []) {
               const e = grupo[Number(r.id)];
               if (!e || r.status !== 200) continue;
@@ -3100,9 +3117,9 @@ async function cargarEspera(forzar) {
       const cadena = async () => {
         for (let grupo = grupos.shift(); grupo; grupo = grupos.shift()) {
           try {
-            const res = await api("POST", "/$batch", {requests: grupo.map((c, n) => ({id: String(n), method: "GET",
+            const res = await loteSeguro(grupo.map((c, n) => ({id: String(n), method: "GET",
               url: "/me/messages?" + new URLSearchParams({"$search": `"(${c.e.dirs.slice(0, 4).map((a) => "from:" + a).join(" OR ")}) AND \\"${c.frase}\\""`, "$select": "receivedDateTime,from,isDraft,conversationId,body", "$top": "10"}),
-              headers: {Prefer: 'IdType="ImmutableId", outlook.body-content-type="text"'}}))});
+              headers: {Prefer: 'IdType="ImmutableId", outlook.body-content-type="text"'}})));
             for (const r of res.responses || []) {
               const c = grupo[Number(r.id)];
               if (c && r.status === 429 && !c.otraVez) { c.otraVez = true; grupos.push([c]); await new Promise((ok) => setTimeout(ok, 1200)); continue; }
@@ -3139,19 +3156,19 @@ async function cargarEspera(forzar) {
       for (let k = 0; k < mirar.length; k += 4) {
         const grupo = mirar.slice(k, k + 4);
         try {
-          const res = await api("POST", "/$batch", {requests: grupo.map((e, n) => ({id: String(n), method: "GET",
+          const res = await loteSeguro(grupo.map((e, n) => ({id: String(n), method: "GET",
             url: "/me/messages?" + new URLSearchParams({"$filter": `receivedDateTime gt ${e.fecha} and (${e.dirs.slice(0, 3).map((a) => `from/emailAddress/address eq '${a.replace(/'/g, "''")}'`).join(" or ")})`, "$orderby": "receivedDateTime desc", "$select": "subject,receivedDateTime,from,isDraft,webLink,body", "$top": "5"}),
-            headers: {Prefer: 'IdType="ImmutableId", outlook.body-content-type="text"'}}))});
+            headers: {Prefer: 'IdType="ImmutableId", outlook.body-content-type="text"'}})));
           for (const r of res.responses || []) {
             const e = grupo[Number(r.id)];
             if (!e || r.status !== 200) continue;
             const mias = raices(e.asunto.replace(/^(\s*(re|rv|fw|fwd|tr|res|aw|sv)\s*:\s*)+/i, "") + " " + (e.entero || e.texto).slice(0, 1200));
-            const misNumeros = (e.asunto + " " + (e.entero || e.texto).slice(0, 1200)).match(/\d{5,}/g) || [];
+            const misNumeros = e.asunto.match(/\d{5,}/g) || [];
             const suyos = ((r.body || {}).value || []).filter((x) => !x.isDraft && (x.receivedDateTime || "") > e.fecha).map((x) => {
               const texto = suyo((x.body || {}).content);
               let comunes = Array.from(raices((x.subject || "") + " " + texto)).filter((p) => mias.has(p)).length;
-              // Si tu correo lleva un número de oferta, pedido o factura y el suyo habla de otros números, es otro asunto.
-              const otros = ((x.subject || "") + " " + texto).match(/\d{5,}/g) || [];
+              // Si tu asunto lleva un número de oferta, pedido o factura y el suyo lleva otro distinto, es otro asunto.
+              const otros = (x.subject || "").match(/\d{5,}/g) || [];
               if (misNumeros.length && otros.length && !otros.some((n) => misNumeros.includes(n))) comunes = 0;
               return {asunto: x.subject || "(sin asunto)", fecha: x.receivedDateTime, enlace: x.webLink || "", de: ((x.from || {}).emailAddress || {}).name || "", texto, comunes};
             });
