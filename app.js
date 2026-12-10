@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=140".slice(2));
+const VERSION = Number("v=141".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -827,7 +827,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=140"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=141"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2260,15 +2260,41 @@ function cartaSobreCorreo(m, x) {
       el("button", {class: "lleno", type: "button", onclick: () => hacer(() => enviarSobreCorreo(m, x, true), [m.id], "Enviado y archivado en " + carpetaDe(m).nombre)}, "Enviar y archivar")),
     vistaFirma());
 }
+// Correos de sistemas (Ekon, avisos automáticos, «noreply»): nadie lee lo que se les conteste. No se propone
+// respuesta; como mucho se reenvían a alguien. La lista de remitentes la amplías tú desde el propio correo.
+const SIN_RESPUESTA_FIJOS = ["ekon@pampols.es"];
+function sinRespuesta(m) {
+  const d = dir(m), quitados = leer("agente.conrespuesta") || [];
+  if (!d || quitados.includes(d)) return false;
+  return SIN_RESPUESTA_FIJOS.includes(d) || (leer("agente.sinrespuesta") || []).includes(d)
+    || /^(no[-_.]?reply|no[-_.]?responder|no[-_.]?contestar|do[-_.]?not[-_.]?reply|mailer-daemon|postmaster|notifications?|notificaciones|bounces?)([-_.+][\w.+-]*)?@/i.test(d);
+}
+function marcarSinRespuesta(m, si) {
+  const d = dir(m), quita = (clave) => guardar(clave, (leer(clave) || []).filter((a) => a !== d)), pon = (clave) => guardar(clave, (leer(clave) || []).filter((a) => a !== d).concat(d).slice(-300));
+  if (si) { quita("agente.conrespuesta"); pon("agente.sinrespuesta"); } else { quita("agente.sinrespuesta"); pon("agente.conrespuesta"); }
+  if (si) delete estado.propuestas[m.id];
+  pintarDetalle();
+}
+function abrirReenvio(m) {
+  estado.redacta = Object.assign({mid: m.id, modo: "reenviar", texto: "", idea: ""}, destinatariosIniciales(m, "reenviar"));
+  pintarDetalle();
+  const campo = $("para");
+  if (campo) campo.focus();
+}
 function bloquePropuesta(m, esRespuesta) {
   const x = estado.propuestas[m.id];
+  if (sinRespuesta(m) && !(estado.redacta && estado.redacta.mid === m.id) && !estado.datos.news.includes(m)) return el("div", {class: "pedir-ia sin-respuesta"},
+    el("span", {class: "pide"}, "Correo automático: no admite respuesta."),
+    el("button", {class: "plano", type: "button", onclick: () => abrirReenvio(m)}, "Reenviar a alguien"),
+    el("button", {class: "enlace", type: "button", onclick: () => marcarSinRespuesta(m, false)}, "A este remitente sí se le contesta"));
   if (estado.datos.news.includes(m) || (esRespuesta && !x)) return null;
   if (estado.redacta && estado.redacta.mid === m.id) return null;
   if (!leer("agente.ia")) return estado.pideClave ? null : el("div", {class: "carta propuesta"}, el("span", {class: "eti"}, "Propuesta de respuesta"), el("p", {class: "pide"}, "Con la IA activada, cada correo se abre con una respuesta ya preparada."), activarIA());
   // La IA solo trabaja cuando se le pide: abrir un correo no gasta nada.
   if (!x) return el("div", {class: "pedir-ia"},
     el("button", {class: "plano", type: "button", onclick: () => pedirPropuesta(m)}, "Proponer respuesta con IA"),
-    el("button", {class: "plano", type: "button", title: "Contestar punto por punto dentro de su correo, en verde y negrita", onclick: () => pedirSobreCorreo(m)}, "Contestar sobre su correo, en verde"));
+    el("button", {class: "plano", type: "button", title: "Contestar punto por punto dentro de su correo, en verde y negrita", onclick: () => pedirSobreCorreo(m)}, "Contestar sobre su correo, en verde"),
+    el("button", {class: "enlace", type: "button", title: "Para correos de sistemas o «noreply»: no se volverá a proponer respuesta a este remitente", onclick: () => marcarSinRespuesta(m, true)}, "No admite respuesta"));
   if (x.fase === "sobre" && x.respuestas) { if (!x.destino) x.destino = destinoInicial(m, x); return cartaSobreCorreo(m, x); }
   if (x.fase === "cargando") return el("div", {class: "carta propuesta"}, el("span", {class: "eti"}, "Propuesta de respuesta"), el("p", {class: "pide"}, "La IA está preparando la respuesta…"));
   // La respuesta ya salió y quedan correos derivados por enviar o descartar.
@@ -2678,7 +2704,7 @@ function construirDetalle(d) {
     panelManual(m),
     bloquePropuesta(m, esRespuesta),
     bloqueResumen(m, p, c),
-    !estado.propuestas[m.id] && !(estado.redacta && estado.redacta.mid === m.id) ? botonesDecision(m) : null,
+    !estado.propuestas[m.id] && !(estado.redacta && estado.redacta.mid === m.id) && !sinRespuesta(m) ? botonesDecision(m) : null,
     bloqueCita(m),
     p.aviso ? el("span", {class: "aviso"}, (esRespuesta ? "Revisar bien: " : "") + p.aviso) : null,
     el("div", Object.assign({class: "carta correo"}, c && !c.error && c.html && !estado.soloTexto ? {"data-clave": `correo|${m.id}|${c.html.length}`} : {}),
