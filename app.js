@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=139".slice(2));
+const VERSION = Number("v=140".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -827,7 +827,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=139"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=140"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2206,6 +2206,41 @@ async function enviarSobreCorreo(m, x, archivarDespues) {
   }
   if (archivarDespues) await archivar(m);
 }
+// Su correo entero, párrafo a párrafo, con cada contestación en verde debajo del párrafo al que responde:
+// se ve tal como quedará. Debajo de cualquier otro párrafo se puede añadir una contestación a mano.
+function cuerpoSobreCorreo(m, x) {
+  const texto = String((estado.cuerpos[m.id] || {}).texto || "").split(/\n_{6,}|\n\s*(?:From|De|Enviado el|Enviado|Sent|Enviat)\s*:|\n-----\s*(?:Original|Mensaje)/i)[0];
+  const parrafos = texto.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).slice(0, 80);
+  const caja = (r) => {
+    const t = el("textarea", {class: "verde", "aria-label": "Contestación"});
+    t.value = r.texto;
+    t.addEventListener("input", () => { r.texto = t.value; guardarTrabajo(); });
+    if (r.nueva) { delete r.nueva; setTimeout(() => t.focus(), 0); }
+    return el("div", {class: "contesta"}, t,
+      el("button", {class: "enlace izquierda", type: "button", onclick: () => { x.respuestas.splice(x.respuestas.indexOf(r), 1); guardarTrabajo(); pintarDetalle(); }}, "Quitar esta contestación"));
+  };
+  const puestas = new Set();
+  const bloques = parrafos.map((p) => {
+    const lp = llano(p);
+    const mias = x.respuestas.filter((r) => { if (puestas.has(r)) return false; const a = llano(r.ancla), corta = a.split(" ").slice(0, 6).join(" "); return (a.length >= 8 && lp.includes(a)) || (corta.length >= 8 && lp.includes(corta)); });
+    mias.forEach((r) => puestas.add(r));
+    const primera = p.split("\n").map((l) => l.trim()).filter((l) => llano(l).length >= 8)[0];
+    return el("div", {class: "tramo" + (mias.length ? " con" : "")},
+      el("p", {class: "parrafo"}, p),
+      ...mias.map(caja),
+      !mias.length && primera ? el("button", {class: "enlace izquierda aqui", type: "button", onclick: () => {
+        const nueva = {ancla: primera.replace(/\s+/g, " ").split(" ").slice(0, 10).join(" "), texto: "", nueva: true};
+        // Se guarda en el orden del correo: delante de la primera contestación que cae más abajo.
+        const despues = parrafos.slice(parrafos.indexOf(p) + 1).map(llano);
+        const k = x.respuestas.findIndex((r) => despues.some((d) => d.includes(llano(r.ancla))));
+        x.respuestas.splice(k < 0 ? x.respuestas.length : k, 0, nueva); guardarTrabajo(); pintarDetalle(); }}, "Contestar aquí") : null);
+  });
+  const sueltas = x.respuestas.filter((r) => !puestas.has(r));
+  return [
+    ...sueltas.map((r) => el("div", {class: "tramo con"}, el("p", {class: "cita"}, "«" + r.ancla + "…» (no encuentro el párrafo: irá arriba, con esta cita)"), caja(r))),
+    el("span", {class: "eti"}, "Su correo, con tus contestaciones"),
+    ...(bloques.length ? bloques : [el("p", {class: "pide"}, "Cargando su correo…")])];
+}
 function cartaSobreCorreo(m, x) {
   const intro = el("textarea", {id: "sobreintro", class: "corta", "aria-label": "Texto de arriba"});
   intro.value = x.intro || "";
@@ -2216,15 +2251,7 @@ function cartaSobreCorreo(m, x) {
     el("p", {class: "pide"}, "Cada contestación saldrá en verde y negrita debajo del párrafo al que responde, dentro del correo citado. Edita, vacía o quita las que quieras."),
     camposDestino(x.destino, "p", m),
     el("label", {}, "Arriba del correo", intro),
-    ...x.respuestas.map((r, i) => {
-      const t = el("textarea", {id: "sobre" + i, class: "verde", "aria-label": "Contestación " + (i + 1)});
-      t.value = r.texto;
-      t.addEventListener("input", () => { r.texto = t.value; guardarTrabajo(); });
-      return el("div", {class: "contesta"},
-        el("p", {class: "cita"}, "«" + r.ancla + "…»"),
-        t,
-        el("button", {class: "enlace izquierda", type: "button", onclick: () => { x.respuestas.splice(i, 1); guardarTrabajo(); pintarDetalle(); }}, "Quitar esta contestación"));
-    }),
+    ...cuerpoSobreCorreo(m, x),
     falta ? el("span", {class: "aviso"}, "Completa los huecos [FALTA: …] para poder enviar") : null,
     el("div", {class: "fila"},
       el("button", {class: "plano", type: "button", onclick: () => pedirPropuesta(m)}, "Respuesta normal"),
