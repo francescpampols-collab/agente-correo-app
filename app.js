@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=136".slice(2));
+const VERSION = Number("v=137".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -827,7 +827,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=136"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=137"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -3170,7 +3170,8 @@ async function cargarEspera(forzar) {
               // Si tu asunto lleva un número de oferta, pedido o factura y el suyo lleva otro distinto, es otro asunto.
               const otros = (x.subject || "").match(/\d{5,}/g) || [];
               if (misNumeros.length && otros.length && !otros.some((n) => misNumeros.includes(n))) comunes = 0;
-              return {asunto: x.subject || "(sin asunto)", fecha: x.receivedDateTime, enlace: x.webLink || "", de: ((x.from || {}).emailAddress || {}).name || "", texto, comunes};
+              return {asunto: x.subject || "(sin asunto)", fecha: x.receivedDateTime, enlace: x.webLink || "", de: ((x.from || {}).emailAddress || {}).name || "", texto, comunes,
+                deCasa: String(((x.from || {}).emailAddress || {}).address || "").toLowerCase().endsWith("@" + dominio)};
             });
             if (!suyos.length) continue;
             const sello = e.id + "|" + suyos[0].fecha;
@@ -3184,9 +3185,8 @@ async function cargarEspera(forzar) {
               } catch (err) {}
             }
             // Sin IA solo se da por contestado lo de fuera de la empresa: un compañero te escribe a diario de mil cosas y coincidir en palabras no prueba nada.
-            const deCasa = e.dirs.every((a) => a.toLowerCase().endsWith("@" + dominio));
-            const porTema = suyos.slice().sort((x, y) => y.comunes - x.comunes)[0];
-            if (veredicto === "si" || (!veredicto && !deCasa && porTema.comunes >= 3)) {
+            const porTema = suyos.slice().sort((x, y) => (x.deCasa - y.deCasa) || (y.comunes - x.comunes))[0];
+            if (veredicto === "si" || (!veredicto && !porTema.deCasa && porTema.comunes >= 3)) {
               e.contestado = true;
               // Nada se quita a escondidas: queda apuntado con qué correo se ha dado por contestado.
               autos[e.id] = {mio: e.asunto, para: e.para[0] || "", suyo: (veredicto === "si" ? suyos[0] : porTema).asunto, fecha: (veredicto === "si" ? suyos[0] : porTema).fecha, enlace: (veredicto === "si" ? suyos[0] : porTema).enlace};
