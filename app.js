@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=133".slice(2));
+const VERSION = Number("v=134".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -827,7 +827,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=133"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=134"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
@@ -2766,7 +2766,7 @@ function pantallaInicio(pedirConfig) {
 }
 function salir() {
   borrar("agente.tok");
-  borrar("agente.ia"); borrar("agente.espera"); borrar("agente.pide"); borrar("agente.pide2"); borrar("agente.contestados"); borrar("agente.despues"); borrar("agente.pide.ia"); borrar("agente.pide.ia2");
+  borrar("agente.ia"); borrar("agente.espera"); borrar("agente.pide"); borrar("agente.pide2"); borrar("agente.contestados"); borrar("agente.despues"); borrar("agente.autos"); borrar("agente.pide.ia"); borrar("agente.pide.ia2");
   clearTimeout(relojTrabajo);
   borrar("agente.trabajo");
   borrar("agente.contactos");
@@ -3133,6 +3133,7 @@ async function cargarEspera(forzar) {
       const raices = (t) => new Set((sinTildes(String(t || "")).toLowerCase().match(/[a-zñç]{5,}/g) || []).map((x) => x.slice(0, 5)).filter((x) => !VACIAS.has(x)));
       const suyo = (t) => String(t || "").replace(/^\s*Precauci[oó]n:[^\n]*\n/i, "").split(/\n?_{6,}|\n\s*(?:From|De|Enviado|Sent|Enviat)\s*:|-----\s*(?:Original|Mensaje)/i)[0].replace(/\s+/g, " ").trim().slice(0, 1500);
       const visto = leer("agente.despues") || {};
+      var autos = leer("agente.autos") || {};
       const mirar = lista.filter((e) => e.nivel > 0 && !e.contestado && e.dirs.length).sort((x, y) => y.nivel - x.nivel).slice(0, 24);
       mirar.forEach((e) => { delete e.despues; });
       for (let k = 0; k < mirar.length; k += 4) {
@@ -3161,13 +3162,25 @@ async function cargarEspera(forzar) {
                 if (["si", "sí", "no"].includes(String(j.r).toLowerCase())) veredicto = visto[sello] = String(j.r).toLowerCase() === "no" ? "no" : "si";
               } catch (err) {}
             }
-            if (veredicto === "si" || (!veredicto && suyos.some((x) => x.comunes >= 3))) { e.contestado = true; continue; }
+            // Sin IA, a un compañero (que te escribe a diario de mil cosas) se le pide mucha más coincidencia que a alguien de fuera.
+            const deCasa = e.dirs.every((a) => a.toLowerCase().endsWith("@" + dominio));
+            const porTema = suyos.slice().sort((x, y) => y.comunes - x.comunes)[0];
+            if (veredicto === "si" || (!veredicto && porTema.comunes >= (deCasa ? 5 : 3))) {
+              e.contestado = true;
+              // Nada se quita a escondidas: queda apuntado con qué correo se ha dado por contestado.
+              autos[e.id] = {mio: e.asunto, para: e.para[0] || "", suyo: (veredicto === "si" ? suyos[0] : porTema).asunto, fecha: (veredicto === "si" ? suyos[0] : porTema).fecha, enlace: (veredicto === "si" ? suyos[0] : porTema).enlace};
+              continue;
+            }
             // No está claro que sea la respuesta: se enseña en la tarjeta.
             e.despues = suyos.filter((x) => x.comunes >= 1).slice(0, 2).map((x) => ({asunto: x.asunto, fecha: x.fecha, enlace: x.enlace, de: x.de}));
           }
         } catch (err) {}
       }
       guardar("agente.despues", Object.fromEntries(Object.entries(visto).slice(-300)));
+      const siguen = new Set(lista.map((e) => e.id));
+      autos = Object.fromEntries(Object.entries(autos).filter(([k]) => siguen.has(k)));
+      guardar("agente.autos", autos);
+      estado.esperaAutos = Object.values(autos).sort((x, y) => String(y.fecha).localeCompare(String(x.fecha)));
     }
     guardar("agente.contestados", lista.filter((e) => e.contestado).map((e) => e.id).slice(0, 600));
     for (let k = lista.length - 1; k >= 0; k--) if (lista[k].contestado) lista.splice(k, 1);
@@ -3220,7 +3233,12 @@ function panelEspera() {
   const resto = otros.length || descartados ? el("details", {class: "resumen-ext", open: estado.esperaOtrosAbierto ? "" : null}, el("summary", {}, otros.length ? `En duda (${otros.length}): encargos de los que quizá esperas noticias` : `Nada en duda. Descartados: ${no.length}`), ...otros.map(cartaEspera), descartados) : null;
   // Se queda abierto hasta que Francesc lo pliegue o se acaben: tratar uno de la lista no lo cierra.
   if (resto) resto.addEventListener("toggle", (ev) => { if (ev.target === resto) estado.esperaOtrosAbierto = resto.open; });
-  const cuerpo = lista.length ? [cabeza].concat(lista.map(cartaEspera)) : [el("div", {class: "vacio"}, el("b", {}, "Nadie te debe respuesta"), `No hay preguntas tuyas de más de ${ESPERA_DIAS} días sin contestar.`)];
+  const autos = estado.esperaAutos || Object.values(leer("agente.autos") || {});
+  const quitados = autos.length ? el("details", {class: "resumen-ext"}, el("summary", {}, `Dados por contestados con otro correo (${autos.length})`),
+    ...autos.map((x) => { const u = x.enlace ? enlaceSeguro(x.enlace) : null; const t = `«${String(x.suyo).slice(0, 90)}» (${fechaHora(x.fecha)})`;
+      return el("p", {class: "pide"}, el("b", {}, x.para + ": "), String(x.mio).slice(0, 90), " → ", u ? el("a", {href: u, target: "_blank", rel: "noopener noreferrer"}, t) : t); })) : null;
+  const cuerpo0 = lista.length ? [cabeza].concat(lista.map(cartaEspera)) : [el("div", {class: "vacio"}, el("b", {}, "Nadie te debe respuesta"), `No hay preguntas tuyas de más de ${ESPERA_DIAS} días sin contestar.`)];
+  const cuerpo = quitados ? cuerpo0.concat(quitados) : cuerpo0;
   return resto ? cuerpo.concat(resto) : cuerpo;
 }
 
