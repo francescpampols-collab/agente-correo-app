@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=142".slice(2));
+const VERSION = Number("v=143".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -100,7 +100,7 @@ function podarTrabajo() {
 document.addEventListener("input", guardarTrabajo);
 document.addEventListener("scroll", guardarTrabajo, true);
 // Al pasar a segundo plano se guarda al instante: el móvil puede descartar la página sin avisar.
-document.addEventListener("visibilitychange", () => { if (document.hidden) { guardarYa(); if (typeof confirmarEspera === "function") confirmarEspera(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { guardarYa(); if (typeof confirmarEspera === "function") confirmarEspera(); if (typeof resolverEnvio === "function") resolverEnvio(true); } });
 window.addEventListener("pagehide", guardarYa);
 // Si aún hay envíos o archivados a medio guardar, el navegador avisa antes de cerrar o recargar.
 window.addEventListener("beforeunload", (e) => { if (enProceso.size) { e.preventDefault(); e.returnValue = ""; } });
@@ -494,6 +494,7 @@ async function hacer(tarea, ids, hecho, recargar) {
   if (ids && ids.length) return hacerDeFondo(tarea, ids, hecho, recargar);
   const botones = document.querySelectorAll("button");
   botones.forEach((b) => (b.disabled = true));
+  if (esEnvio(hecho) && !(await pausaEnvio())) { botones.forEach((b) => (b.disabled = false)); avisar("Deshecho: no se ha enviado"); return; }
   // Lo último que se avisó («La IA está leyendo el correo…») pasa a la franja fija y se queda hasta que acabe.
   const previo = $("aviso").classList.contains("oculto") ? "" : $("aviso").textContent;
   $("aviso").classList.add("oculto");
@@ -549,6 +550,7 @@ function deshacerArchivo() {
 function archivarDeshacible(lista, hecho) {
   lista = lista.filter((m) => m && !m.archivado);
   if (!lista.length) return;
+  resolverEnvio(true);
   confirmarEspera();
   const ids = lista.map((m) => m.id), sitio = [];
   for (const k of Object.keys(estado.datos)) estado.datos[k].forEach((m, pos) => { if (ids.includes(m.id)) sitio.push([k, pos, m]); });
@@ -565,16 +567,53 @@ function archivarDeshacible(lista, hecho) {
     el("span", {class: "cuenta"})));
   espera = {lista, ids, sitio, abierto, reloj: setTimeout(confirmarEspera, PAUSA_DESHACER)};
 }
+// ---------- enviar con «Deshacer» ----------
+// Un correo enviado no se puede recuperar, así que el envío espera unos segundos con un botón para deshacerlo;
+// si se pulsa, no sale nada y vuelves a tener la respuesta delante. Si haces otra cosa, cambias de aplicación
+// o pasa el tiempo, se envía.
+let envioEnEspera = null;
+function resolverEnvio(sigue) {
+  const e = envioEnEspera;
+  if (!e) return;
+  envioEnEspera = null;
+  clearTimeout(e.reloj);
+  quitarBarraDeshacer();
+  e.resolver(sigue);
+}
+function pausaEnvio() {
+  resolverEnvio(true);
+  confirmarEspera();
+  $("aviso").classList.add("oculto");
+  return new Promise((resolver) => {
+    document.body.append(el("div", {id: "deshacer", class: "enlace-barra deshacer", role: "status"},
+      el("div", {class: "enlace-texto"}, "Enviando…"),
+      el("button", {class: "lleno corto", type: "button", onclick: () => resolverEnvio(false)}, "Deshacer"),
+      el("span", {class: "cuenta"})));
+    envioEnEspera = {resolver, reloj: setTimeout(() => resolverEnvio(true), PAUSA_DESHACER)};
+  });
+}
+const esEnvio = (hecho) => /enviad/i.test(hecho || "");
 function hacerDeFondo(tarea, ids, hecho, recargar) {
+  resolverEnvio(true);
   const sitio = [];
   for (const k of Object.keys(estado.datos)) estado.datos[k].forEach((m, pos) => { if (ids.includes(m.id)) sitio.push([k, pos, m]); });
   const abierto = ids.includes(estado.sel) ? estado.sel : null;
   ids.forEach((x) => enProceso.add(x));
   quitar(ids);
   pintar();
-  avisar("En marcha…");
+  const sigue = esEnvio(hecho) ? pausaEnvio() : null;
+  if (!sigue) avisar("En marcha…");
   colaAcciones = colaAcciones.then(async () => {
+    if (sigue && !(await sigue)) {
+      ids.forEach((x) => enProceso.delete(x));
+      for (const [k, pos, m] of sitio) if (!estado.datos[k].some((y) => y.id === m.id)) estado.datos[k].splice(Math.min(pos, estado.datos[k].length), 0, m);
+      if (estado.cargado) guardarBandeja();
+      avisar("Deshecho: no se ha enviado");
+      if (abierto && !estado.sel) abrir(abierto); else pintar();
+      return;
+    }
     try {
+      if (sigue) avisar("En marcha…");
       await tarea();
       ids.forEach((x) => enProceso.delete(x));
       if (hecho) avisar(hecho);
@@ -832,7 +871,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=142"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=143"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
