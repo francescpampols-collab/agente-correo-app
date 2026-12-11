@@ -29,7 +29,7 @@ const REDIR = location.origin + location.pathname;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (id) => document.getElementById(id);
 // Versión de la app que está cargada. Si se publica otra más nueva, se avisa para recargar.
-const VERSION = Number("v=141".slice(2));
+const VERSION = Number("v=142".slice(2));
 function mirarVersion() {
   const g = document.createElement("script");
   g.src = "version.js?t=" + Date.now();
@@ -705,9 +705,9 @@ async function traerCorreo(mid) {
   // Outlook no cuenta las imágenes incrustadas como adjuntos: si el correo las cita (cid:), hay que pedirlas igual.
   try {
     if (c.pendienteAdjuntos || /cid:/i.test(cuerpoHtml)) {
-      const a = await api("GET", `/me/messages/${id(mid)}/attachments?$select=id,name,size,contentType,isInline`);
+      const a = await api("GET", `/me/messages/${id(mid)}/attachments?$select=id,name,size,contentType,isInline,microsoft.graph.fileAttachment/contentId`);
       const previos = estado.adjuntos[mid] || [];
-      c.adjuntos = ((a || {}).value || []).filter((x) => x.name).map((x) => previos.find((y) => y.id === x.id) || x);
+      c.adjuntos = ((a || {}).value || []).filter((x) => x.name).map((x) => Object.assign(previos.find((y) => y.id === x.id) || x, x.contentId ? {contentId: x.contentId} : {}));
       estado.adjuntos[mid] = c.adjuntos;
     }
   } catch (e) {}
@@ -722,7 +722,12 @@ async function cargarHtml(mid, c, html) {
   try {
     if (!html || html.length > 3000000) return null;
     if (!/cid:/i.test(html)) return html;
-    const dentro = c.adjuntos.filter((a) => (a.isInline || /^image\//i.test(a.contentType || "")) && a.size <= 2500000).slice(0, 20);
+    // Primero las que salen antes en el correo (las del mensaje de arriba), no las del hilo antiguo: un hilo largo
+    // arrastra decenas de capturas y las más viejas van delante en la lista de adjuntos.
+    const sitio = (a) => { const k = a.contentId ? html.indexOf("cid:" + String(a.contentId).replace(/^<|>$/g, "")) : -1; return k < 0 ? (a.contentId ? Infinity : 1e12) : k; };
+    let peso = 0;
+    const dentro = c.adjuntos.filter((a) => (a.isInline || /^image\//i.test(a.contentType || "")) && a.size <= 2500000 && sitio(a) !== Infinity)
+      .sort((x, y) => sitio(x) - sitio(y)).filter((a) => (peso += a.size) <= 16000000).slice(0, 60);
     for (let k = 0; k < dentro.length; k += 3) {
       await Promise.all(dentro.slice(k, k + 3).map(async (a) => {
         const f = await api("GET", `/me/messages/${id(mid)}/attachments/${id(a.id)}`).catch(() => null);
@@ -827,7 +832,7 @@ window.addEventListener("message", (e) => {
   }
 });
 function marcoCorreo(html, titulo) {
-  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=141"});
+  const marco = el("iframe", {class: "marco", title: titulo || "Correo", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer", src: "lector.html?v=142"});
   marco.html = html;
   marcos.push(marco);
   // El visor con formato se descarga del servidor de la app. Si esa red no llega a él, a los 9 segundos
